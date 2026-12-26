@@ -8,8 +8,7 @@ param([string]$CfgJson)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
-$Script:DuckLog = New-Object System.Collections.ArrayList
-function L([string]$m) { [void]$Script:DuckLog.Add(('{0:HH:mm:ss} {1}' -f (Get-Date), $m)) }
+#INCLUDE RemoteCommon.ps1
 
 # ---------------------------------------------------------------- testo con codifica preservata
 function Read-DuckText([string]$Path) {
@@ -171,7 +170,7 @@ function Restart-DuckSetPrt($Cfg) {
 }
 
 # ---------------------------------------------------------------- cartella temporanea dei driver
-# Il driver arriva come UN file zip nella cartella del job (corta, es. C:\Windows\Temp\DuckPM\1a2b3c4d)
+# Il driver arriva come UN file zip nella cartella del job (corta, es. C:\Windows\Temp\DuckPM-1a2b3c4d)
 # e si estrae qui, file per file: un errore dice quale file e quanto e' lungo il suo percorso.
 # I file estratti non sono in sola lettura, quindi la cartella si rimuove senza intoppi.
 function Expand-DuckDriver([string]$Zip, [string]$Dest) {
@@ -206,22 +205,6 @@ function Expand-DuckDriver([string]$Zip, [string]$Dest) {
     Set-Content -LiteralPath $done -Value $n
     try { Remove-Item -LiteralPath $Zip -Force } catch { }
     L ("Driver estratti in {0}: {1} file, {2:N1} MB, percorso piu lungo {3} caratteri" -f $Dest, $n, ($bytes / 1MB), $longest)
-}
-
-# Cartelle di job rimaste da tentativi interrotti (PC spento a meta', app chiusa): via dopo un giorno.
-# Solo quelle create dall'app (file .duckpm), mai il resto della cartella temporanea.
-function Clear-DuckStaleJobs([string]$JobDir) {
-    try {
-        $root = Split-Path -Parent $JobDir
-        Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -ne $JobDir -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) -and (Test-Path -LiteralPath (Join-Path $_.FullName '.duckpm')) } |
-            ForEach-Object {
-                $p = $_.FullName
-                Get-ChildItem -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Attributes = 'Normal' } catch { } }
-                Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
-                if (-not (Test-Path -LiteralPath $p)) { L "Rimossa cartella temporanea rimasta da un tentativo precedente: $p" }
-            }
-    } catch { }
 }
 
 # ---------------------------------------------------------------- firma dei driver
@@ -278,6 +261,9 @@ try {
     $inf = $null
     if ($cfg.InfRelPath) { $inf = Join-Path $dir ([string]$cfg.InfRelPath) }
 
+    Assert-DuckHost ([string]$cfg.Host) $env:COMPUTERNAME
+    Clear-DuckStaleJobs ([string]$cfg.WorkRoot) ([string]$cfg.JobDir)
+
     if (-not (Get-Command Get-PrinterDriver -ErrorAction SilentlyContinue)) {
         throw 'Modulo PrintManagement non disponibile su questo sistema'
     }
@@ -295,7 +281,6 @@ try {
         L "Driver '$dn' gia installato"
     } else {
         if ($cfg.DriverZip) {
-            Clear-DuckStaleJobs (Split-Path -Parent $dir)
             Expand-DuckDriver ([string]$cfg.DriverZip) $dir
         }
         $infs = @(Get-ChildItem -LiteralPath $dir -Filter *.inf -Recurse -ErrorAction SilentlyContinue)

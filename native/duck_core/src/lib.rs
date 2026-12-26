@@ -20,11 +20,12 @@ pub const ABI_VERSION: u32 = 1;
 pub struct Core {
     pub(crate) inner: Mutex<tasks::TaskStore>,
     pub(crate) secrets: Mutex<secrets::SecretStore>,
+    pub(crate) saving: Mutex<()>,
 }
 
 impl Core {
     pub fn new() -> Self {
-        Core { inner: Mutex::new(tasks::TaskStore::new()), secrets: Mutex::new(secrets::SecretStore::default()) }
+        Core { inner: Mutex::new(tasks::TaskStore::new()), secrets: Mutex::new(secrets::SecretStore::default()), saving: Mutex::new(()) }
     }
 }
 

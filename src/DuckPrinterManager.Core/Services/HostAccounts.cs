@@ -25,6 +25,17 @@ public sealed class HostAccounts(string path)
         Save();
     }
 
+    /// <summary>L'account ricordato non va piu': dal prossimo task si riprovano tutti nell'ordine normale.</summary>
+    public void Forget(string host) { if (_map.TryRemove(host.ToUpperInvariant(), out _)) Save(); }
+
+    /// <summary>Account da provare in ordine (null = utente Windows): prima quello che sul PC ha funzionato.</summary>
+    public List<PsCredentialInput?> Order(string host, PsCredentialInput? ad, bool adFirst)
+    {
+        if (ad is null) return [null];
+        if (Get(host) is { } known) adFirst = known == Ad;
+        return adFirst ? [ad, null] : [null, ad];
+    }
+
     /// <summary>Si riparte dall'ordine scelto nelle impostazioni.</summary>
     public void Clear() { _map.Clear(); Save(); }
 

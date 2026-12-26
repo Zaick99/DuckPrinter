@@ -150,6 +150,7 @@ public partial class MacAuthPage : UserControl, IPage
         if (u.LockedOut) AddChip("Bloccato", "ChipRed", "Red");
         if (u.PasswordNeverExpires) AddChip("Password senza scadenza", "Chip", "LabelSecondary");
         if (!AppHost.Ad.CanEdit) AddChip("Sola lettura", "Chip", "LabelTertiary");
+        if (!u.InOu) AddChip("Fuori dalla OU stampanti", "ChipOrange", "Orange");
 
         DetailGrid.Children.Clear();
         DetailGrid.RowDefinitions.Clear();
@@ -171,7 +172,9 @@ public partial class MacAuthPage : UserControl, IPage
         if (note.Length > 0) AddRow(DetailGrid, "Nota", note, fg: "Blue");
 
         ShowProbe(u.Probe);
-        DeleteBar.Visibility = AppHost.Ad.CanEdit ? Visibility.Visible : Visibility.Collapsed;
+        BtnProbe.Visibility = u.InOu ? Visibility.Visible : Visibility.Collapsed;
+        BtnResetPwd.Visibility = u.InOu && AppHost.Ad.CanEdit && DuckCore.NormalizeMac(u.SamAccountName) is not null ? Visibility.Visible : Visibility.Collapsed;
+        DeleteBar.Visibility = AppHost.Ad.CanEdit && u.InOu ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------------------------------------------------------------- eliminazione
@@ -311,10 +314,10 @@ public partial class MacAuthPage : UserControl, IPage
         var btnCancel = new Button { Style = (Style)FindResource("QuietBtn"), Content = "Annulla", Height = 30 };
         var editCmds = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Children = { btnSave, btnCancel } };
         var cmds = new Grid { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 8, 0, 0), Children = { btnEdit, editCmds } };
-        if (!AppHost.Ad.CanEdit)
+        if (!AppHost.Ad.CanEdit || _user is { InOu: false })
         {
             btnEdit.IsEnabled = false;
-            btnEdit.ToolTip = "Le credenziali in uso non hanno permessi di modifica";
+            btnEdit.ToolTip = AppHost.Ad.CanEdit ? "L'utenza non e' nella OU delle stampanti: si puo' solo consultare" : "Le credenziali in uso non hanno permessi di modifica";
         }
 
         void Enter()
@@ -361,7 +364,7 @@ public partial class MacAuthPage : UserControl, IPage
             if (newMac == oldValue) { Toast.Info("Nessuna modifica", "Il MAC e' invariato."); return; }
             var q = oldValue.Length > 0
                 ? $"Sostituire '{oldValue}' con '{newMac}' su TUTTI gli attributi di\n{user.DistinguishedName}\n\nLa password verra' impostata a '{newMac}'."
-                : $"Impostare SAM/UPN a '{newMac}' e la password a '{newMac}'?";
+                : $"{user.Name}\n{user.DistinguishedName}\n\nQuesta utenza non ha un MAC riconoscibile: il suo nome di accesso '{user.SamAccountName}' diventa '{newMac}', e anche la password.";
             if (!DuckDialog.Confirm(Owner, "Modifica del MAC", q, "Applica")) return;
         }
         else
@@ -441,6 +444,28 @@ public partial class MacAuthPage : UserControl, IPage
                 AppHost.Core.Log("INFO", $"AD: prova login {_user.SamAccountName} -> {p.Status} {p.Detail}");
             }
             catch (Exception ex) { DuckDialog.Error(Owner, "Prova login", ex.Message); }
+        });
+    }
+
+    private async void OnResetPwd(object sender, RoutedEventArgs e)
+    {
+        if (_user is not { } user) return;
+        if (!DuckDialog.Confirm(Owner, "Reimpostare la password?", $"{user.Name}\n{user.DistinguishedName}\n\nLa password torna uguale al MAC ({DuckCore.NormalizeMac(user.SamAccountName)}).", "Reimposta")) return;
+        await Busy.Run(BtnResetPwd, "Reimposto…", async () =>
+        {
+            try
+            {
+                var p = await AppHost.Ad.ResetPasswordAsync(user);
+                AppHost.Core.Log("INFO", $"AD: password di {user.Name} reimpostata al MAC");
+                Toast.Success("Password reimpostata", user.Name + (p.Status.Length > 0 ? $" · {p.Display}" : ""));
+                user.Probe = p;
+                if (_user == user) { ShowProbe(p); Fx.Pop(ProbeGlyph); }
+            }
+            catch (Exception ex)
+            {
+                AppHost.Core.Log("ERR", "AD: password non reimpostata - " + ex.Message);
+                DuckDialog.Error(Owner, "Password non reimpostata", ex.Message);
+            }
         });
     }
 

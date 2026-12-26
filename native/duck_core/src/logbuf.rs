@@ -43,6 +43,17 @@ impl LogStore {
         self.seq
     }
 
+    /// Come `append`, ma se l'ultima riga del task e' identica ne aggiorna solo l'ora.
+    pub fn append_or_refresh(&mut self, task: &str, level: &str, msg: &str, ts: i64) {
+        if let Some(last) = self.per_task.get_mut(task).and_then(|q| q.back_mut()) {
+            if last.msg == msg {
+                last.ts = ts;
+                return;
+            }
+        }
+        self.append(Some(task), level, msg, ts);
+    }
+
     /// Voci con `seq > after`, al piu' `limit` (le piu' recenti se ce ne sono di piu').
     pub fn get(&self, task: Option<&str>, after: u64, limit: usize) -> Vec<LogEntry> {
         let src = match task {

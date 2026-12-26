@@ -151,6 +151,8 @@ sentence with what to do. It changes nothing on the PC.
 - **New account** as a wizard: MAC → department → confirm. The name follows the
   pattern (`PR{INCREMENTAL}`) and is recomputed on every attempt, in case a colleague
   took the same number a second earlier.
+- **Reimposta password** sets the password back to the MAC when the sign-in test says they
+  differ.
 - **Delete** from the card, after a confirmation that names the object — only inside
   the configured OU, and only if the account has not changed since you looked at it.
 - **Departments** come from a text file on a share, with suggestions as you type and,
@@ -209,11 +211,14 @@ Every step has a second way when the first one fails:
 
 **Drivers travel as one file.** The app packs the driver folder into a zip, sends that
 single file, and the PC unpacks it into a short temporary folder,
-`C:\Windows\Temp\DuckPM\<8 characters>`, readable by administrators and by the print
-spooler. Large packages with thousands of files and deep folders (Canon's, for one) no
+`C:\Windows\Temp\DuckPM-<random>`, open only to SYSTEM and administrators. Over WinRM, a
+driver the PC already has is not sent again. Large packages with thousands of files and deep folders (Canon's, for one) no
 longer break on long paths or read-only files. The folder is removed when the operation
 ends, successful or not; folders left by interrupted attempts are cleared after a day,
 and only the ones the app created.
+
+Before touching anything, the PC is asked its name: if a stale DNS record leads to another
+computer, the task stops there.
 
 The account that worked on a PC is remembered and tried first the next time. If the
 domain rejects the password of the account you signed in with — changed, expired,
@@ -261,13 +266,15 @@ request to `api.github.com`; nothing about you or your PCs is sent). When there 
 one, **Aggiorna alla x.y.z** appears next to the version number.
 
 The download is accepted only if its SHA-256 matches the one published with the release.
-Then the running executable is renamed, the new one takes its place, and the application
-restarts; if anything fails, the previous one goes back. The queue and the settings are
+The new executable is started once as a trial, then takes the place of the running one, and
+the application restarts; if it does not start, the previous one goes back and that version
+is not installed on its own again. The queue and the settings are
 kept; the AD sign-in is not, because the password is never written to disk.
 
 **Impostazioni → Task e sistema → Aggiornamenti e avvio** turns the check off, or lets
 the new version download on its own and install when you close the application. The
-executable must be in a folder you can write to.
+executable must be in a local folder you can write to: a copy run from a network share is
+updated by hand.
 
 ---
 

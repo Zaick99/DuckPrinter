@@ -61,6 +61,8 @@ public sealed class AdUserInfo
     public string ArpMac { get; set; } = "";
     public string ArpIp { get; set; } = "";
     public ProbeResult? Probe { get; set; }
+    /// <summary>Dentro la OU delle stampanti: solo queste utenze si modificano, si eliminano e si provano.</summary>
+    public bool InOu { get; set; }
 
     public string Header => string.IsNullOrEmpty(Description) ? Name : $"{Name} - {Description}";
 }
@@ -90,6 +92,8 @@ public sealed class AdCreateResult
     public string Upn { get; set; } = "";
     public List<string> GroupsOk { get; set; } = [];
     public List<string> GroupsFailed { get; set; } = [];
+    /// <summary>L'utenza esiste ma la password non e' ancora il MAC: motivo (vuoto = tutto a posto).</summary>
+    public string PasswordError { get; set; } = "";
     public ProbeResult? Probe { get; set; }
 }
 

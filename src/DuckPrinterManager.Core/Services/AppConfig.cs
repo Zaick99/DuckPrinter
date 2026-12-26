@@ -77,6 +77,8 @@ public sealed class AppConfig
     public bool UpdateOnExit { get; set; }
     /// <summary>Ultima versione avviata: serve a dire che l'aggiornamento e' riuscito.</summary>
     public string LastVersion { get; set; } = "";
+    /// <summary>Versione che su questo PC non e' partita: non si installa piu' da sola (a mano si').</summary>
+    public string FailedUpdate { get; set; } = "";
 
     // compatibilita' con lo script originale (letta una volta e migrata)
     [JsonPropertyName("UserPrefix")] public string? LegacyUserPrefix { get; set; }
@@ -97,12 +99,37 @@ public sealed class AppConfig
         var source = File.Exists(path) ? path : legacyPath is not null && File.Exists(legacyPath) ? legacyPath : null;
         if (source is not null)
         {
-            try { cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(source), Json) ?? new(); }
-            catch { cfg = new(); }
+            try { cfg = JsonSerializer.Deserialize<AppConfig>(ReadShared(source), Json) ?? new(); }
+            catch (Exception ex)
+            {
+                // mai sovrascrivere in silenzio cio' che non si e' riusciti a leggere
+                cfg = new() { LoadError = ex.Message };
+                cfg.LoadError += KeepBad(source) ? $" (copia in {Path.GetFileName(source)}.bad)" : "";
+            }
         }
         cfg.Migrate();
         cfg.Clamp();
         return cfg;
+    }
+
+    /// <summary>Perche' il file delle impostazioni non e' stato letto: sono in uso quelle predefinite.</summary>
+    [JsonIgnore] public string? LoadError { get; private set; }
+
+    /// <summary>Un antivirus o una copia di sicurezza puo' tenere il file occupato per un attimo.</summary>
+    private static string ReadShared(string path)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (IOException) when (i < 5) { Thread.Sleep(200); }
+        }
+    }
+
+    /// <summary>Mette da parte un file illeggibile come .bad, prima che venga riscritto.</summary>
+    public static bool KeepBad(string path)
+    {
+        try { if (File.Exists(path)) { File.Copy(path, path + ".bad", true); return true; } } catch { }
+        return false;
     }
 
     private void Migrate()

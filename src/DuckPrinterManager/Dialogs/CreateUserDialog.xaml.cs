@@ -152,12 +152,13 @@ public partial class CreateUserDialog : Window
             }
             AppHost.Core.Log("INFO", $"AD: creato {r.Name} / {r.Mac} ({desc})");
             ShowMac = r.Mac;
-            TxtDoneTitle.Text = $"{r.Name} e' pronta";
-            TxtDoneSub.Text = $"SAM e password {r.Mac} · {desc}"
+            TxtDoneTitle.Text = r.PasswordError.Length == 0 ? $"{r.Name} e' pronta" : $"{r.Name} creata, password da sistemare";
+            TxtDoneSub.Text = (r.PasswordError.Length == 0 ? $"SAM e password {r.Mac} · {desc}" : $"SAM {r.Mac} · {desc}")
                               + (r.GroupsOk.Count > 0 ? $"\nGruppi: {string.Join(", ", r.GroupsOk)}" : "")
                               + (r.Probe is null ? "" : $"\nProva di login: {r.Probe.Display}");
             Go(3, true);
-            Fx.Celebrate(ImgDone);
+            if (r.PasswordError.Length == 0) Fx.Celebrate(ImgDone);
+            else DuckDialog.Warning(this, "Password non impostata", $"L'utenza {r.Name} esiste, ma la password non e' ancora il MAC: la stampante non puo' autenticarsi.\n\nNella scheda usa \"Reimposta password\".\n\n{r.PasswordError}");
             if (r.GroupsFailed.Count > 0) DuckDialog.Warning(this, "Gruppi non assegnati", string.Join("\n", r.GroupsFailed));
         }
         catch (Exception ex)

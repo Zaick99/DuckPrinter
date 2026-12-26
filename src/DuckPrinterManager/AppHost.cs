@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows.Threading;
 using DuckPrinterManager.Core.Native;
 using DuckPrinterManager.Core.Services;
 
@@ -22,6 +23,20 @@ public static class AppHost
     public static event Action? ConfigChanged;
     public static event Action? RepartiChanged;
 
+    /// <summary>Impostazioni o coda illeggibili all'avvio: cosa e' successo e dove sono le copie.</summary>
+    public static string? StartupProblem { get; private set; }
+
+    /// <summary>Le parti che possono mancare in un eseguibile guasto: core nativo e script incorporati.</summary>
+    public static bool SelfTest()
+    {
+        try
+        {
+            using var core = new DuckCore();
+            return DuckCore.NormalizeMac("00:11:22:aa:bb:cc") == "001122aabbcc" && PowerShellRunner.GetScriptText("RemoteDeploy.ps1").Contains("Assert-DuckHost");
+        }
+        catch { return false; }
+    }
+
     public static void Start()
     {
         AppPaths.Ensure();
@@ -37,7 +52,16 @@ public static class AppHost
         }
         catch (Exception ex)
         {
+            // il prossimo salvataggio riscrive questi file: prima se ne tiene una copia
+            var kept = AppConfig.KeepBad(AppPaths.Tasks) | AppConfig.KeepBad(AppPaths.Tasks + ".bak");
+            StartupProblem = $"La coda dei task non si legge ({ex.Message}) e riparte vuota.{(kept ? "\nIl file originale e' in duck_tasks.json.bad." : "")}";
             Core.Log("ERR", "Coda task non leggibile, si riparte vuoti: " + ex.Message);
+        }
+        if (Config.LoadError is { } bad)
+        {
+            Core.Log("ERR", "Impostazioni non leggibili, in uso quelle predefinite: " + bad);
+            StartupProblem = $"Le impostazioni non si leggono e sono in uso quelle predefinite: {bad}\n\nLo scheduler parte in pausa: controlla le Impostazioni prima di riprenderlo."
+                + (StartupProblem is null ? "" : "\n\n" + StartupProblem);
         }
         Core.Log("INFO", $"PowerShell: {Ps.Executable}");
 
@@ -45,19 +69,23 @@ public static class AppHost
         guard.Rejected += user =>
         {
             Core.Log("ERR", $"Il dominio rifiuta la password di {user} (cambiata, scaduta o account bloccato): i task non la usano piu' finche' non rifai l'accesso");
+            // arriva dal thread di un task, chi ascolta tocca l'interfaccia
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(Ad.MarkRejected);
             CredentialsRejected?.Invoke(user);
         };
+        Ad.LoggedIn += guard.Renewed;
+        Ad.PasswordSuspect += async () => { try { await guard.ReportBadPasswordAsync(); } catch (Exception ex) { TryLog("WARN", "Verifica della password: " + ex.Message); } };
         _hostAccounts = new HostAccounts(AppPaths.HostAccounts);
-        Diagnostics = new HostDiagnostics(Ps, () => Config, guard);
+        Diagnostics = new HostDiagnostics(Ps, () => Config, guard, _hostAccounts);
         var exec = new TaskExecutor(Ps, () => Config, guard, _hostAccounts);
         Scheduler = new Scheduler(Core, exec, () => Config);
-        Scheduler.Start(paused: !Config.SchedulerAutoStart);
+        Scheduler.Start(paused: !Config.SchedulerAutoStart || Config.LoadError is not null);
 
         // Appena si accede con un account AD, i task fermi per "accesso negato" ripartono subito
         // (senza aspettare i 5 minuti del prossimo tentativo): ora hanno un account in piu' da provare.
         Ad.SessionChanged += () =>
         {
-            if (!Ad.IsLoggedIn) return;
+            if (!Ad.IsLoggedIn || Ad.NeedsRenewal) return;
             try
             {
                 var ids = Core.ListTasks()
@@ -84,9 +112,24 @@ public static class AppHost
         if (repartiChanged) _ = LoadRepartiAsync();
     }
 
+    private static DispatcherTimer? _repartiRetry;
+
+    private static DispatcherTimer NewRepartiRetry()
+    {
+        var t = new DispatcherTimer();
+        t.Tick += async (_, _) => { t.Stop(); await LoadRepartiAsync(); };
+        return t;
+    }
+
     public static async Task LoadRepartiAsync()
     {
+        var before = Reparti.Error;
         await Reparti.LoadAsync(Config.RepartiFile, TimeSpan.FromSeconds(20));
+        // share non ancora raggiungibile (avvio con Windows, VPN): si riprova da soli, senza ripetere l'avviso
+        _repartiRetry ??= NewRepartiRetry();
+        _repartiRetry.Interval = TimeSpan.FromMinutes(before is null ? 1 : 15);
+        _repartiRetry.IsEnabled = Reparti.Error is not null;
+        if (Reparti.Error is not null && Reparti.Error == before) return;
         if (Reparti.Error is null) Core.Log("INFO", $"Reparti caricati: {Reparti.Items.Count}");
         else Core.Log("WARN", $"Elenco reparti non caricato ({Reparti.Error}): {Config.RepartiFile}");
         RepartiChanged?.Invoke();
@@ -103,7 +146,7 @@ public static class AppHost
     {
         // fuori dal thread dell'interfaccia: qui e' bloccato in attesa, e le continuazioni che lo aspettano
         // non finirebbero mai (8 secondi persi e salvataggio finale della coda saltato)
-        try { if (Scheduler is { } s) Task.Run(() => s.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(8)); } catch { }
+        try { if (Scheduler is { } s) Task.Run(() => s.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(14)); } catch { }
         try { Core?.Dispose(); } catch { }
     }
 }

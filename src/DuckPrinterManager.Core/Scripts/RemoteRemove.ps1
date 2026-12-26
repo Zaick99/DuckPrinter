@@ -9,26 +9,31 @@ param([string]$CfgJson)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference    = 'SilentlyContinue'
-$Script:DuckLog = New-Object System.Collections.ArrayList
-function L([string]$m) { [void]$Script:DuckLog.Add(('{0:HH:mm:ss} {1}' -f (Get-Date), $m)) }
+#INCLUDE RemoteCommon.ps1
 
-function Get-DuckPortHost([string]$Value) {
+# Indirizzo cosi' com'e' scritto: senza http://, porta e punto finale. Nient'altro: "pr_12" e' un nome.
+function Get-DuckAddress([string]$Value) {
     if (-not $Value) { return '' }
     $x = $Value.Trim().ToLowerInvariant()
     if ($x -match '^(?:https?|ipps?|lpr|socket)://\[?([^/\]:]+)') { return $matches[1] }
-    $x = $x -replace '^(ip_|tcpip_|tcp_)', ''
-    $x = $x -replace '_\d+$', ''
-    $x = $x -replace ':\d+$', ''
-    return $x.TrimEnd('.')
+    return ($x -replace ':\d+$', '').TrimEnd('.')
+}
+
+# Indirizzo ricavato dal NOME di una porta. Il suffisso _1, _2 (porte doppie) si toglie solo dopo un IP o
+# dopo il prefisso IP_ di Windows: altrove fa parte del nome.
+function Get-DuckPortHost([string]$Name) {
+    $x = Get-DuckAddress $Name
+    if ($x -match '^(?:ip_|tcpip_|tcp_)(.+)$') { return ($matches[1] -replace '_\d+$', '').TrimEnd('.') }
+    if ($x -match '^(\d{1,3}(?:\.\d{1,3}){3})_\d+$') { return $matches[1] }
+    return $x
 }
 
 function Test-DuckPortMatch($Port, [string[]]$Targets) {
-    foreach ($v in @($Port.Name, $Port.PrinterHostAddress)) {
-        if (-not $v) { continue }
-        $h = Get-DuckPortHost ([string]$v)
-        if ($Targets -contains $h -or $Targets -contains ([string]$v).ToLowerInvariant()) { return $true }
-    }
-    return $false
+    # l'indirizzo vero comanda: il nome puo' essere rimasto quello di una stampante precedente
+    $addr = Get-DuckAddress ([string]$Port.PrinterHostAddress)
+    if ($addr) { return ($Targets -contains $addr) }
+    if (-not $Port.Name) { return $false }
+    return ($Targets -contains (Get-DuckPortHost ([string]$Port.Name)) -or $Targets -contains ([string]$Port.Name).ToLowerInvariant())
 }
 
 if ($CfgJson -eq '__LOADONLY__') { return }
@@ -36,16 +41,21 @@ if ($CfgJson -eq '__LOADONLY__') { return }
 $res = @{ ok = $false; message = ''; removedPrinters = @(); removedPorts = @(); log = $null }
 try {
     $cfg = $CfgJson | ConvertFrom-Json
+    Assert-DuckHost ([string]$cfg.Host) $env:COMPUTERNAME
+    Clear-DuckStaleJobs ([string]$cfg.WorkRoot) ([string]$cfg.JobDir)
     if (-not (Get-Command Get-Printer -ErrorAction SilentlyContinue)) { throw 'Modulo PrintManagement non disponibile su questo sistema' }
 
     $sp = Get-Service -Name Spooler -ErrorAction SilentlyContinue
     if ($sp -and $sp.Status -ne 'Running') { Start-Service -Name Spooler; Start-Sleep -Seconds 2 }
 
-    # destinazioni: quelle risolte dal PC operatore + quelle risolte da qui (DNS puo' differire)
+    # destinazioni: quelle risolte dal PC operatore + i nomi scritti a mano risolti da qui (DNS puo' differire)
     $targets = New-Object System.Collections.ArrayList
     foreach ($t in @($cfg.Targets)) {
-        $n = Get-DuckPortHost ([string]$t)
+        $n = Get-DuckAddress ([string]$t)
         if ($n -and -not $targets.Contains($n)) { [void]$targets.Add($n) }
+    }
+    foreach ($t in @($cfg.ResolveNames)) {
+        if (-not $t) { continue }
         try {
             foreach ($a in [System.Net.Dns]::GetHostAddresses([string]$t)) {
                 if ($a.AddressFamily -eq 'InterNetwork' -and -not $targets.Contains($a.ToString())) { [void]$targets.Add($a.ToString()) }

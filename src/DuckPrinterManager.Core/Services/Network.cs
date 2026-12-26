@@ -39,31 +39,48 @@ public static class Network
     /// <summary>
     /// IP / hostname / FQDN -> tutte le forme con cui puo' comparire su una porta di stampa
     /// (IP, nome breve, FQDN), cosi' la rimozione trova la coda comunque sia stata creata.
+    /// Da un IP non si ricavano MAI altri IP: un record PTR vecchio punta al nome di un'altra stampante
+    /// e la rimozione toglierebbe anche quella. Il nome vale solo se riporta esattamente a quell'IP.
     /// </summary>
-    public static async Task<List<string>> ExpandIdentityAsync(string target, int timeoutMs = 3000)
+    public static async Task<List<string>> ExpandIdentityAsync(string target, int timeoutMs = 3000, Func<string, Task<IPHostEntry>>? resolve = null)
     {
+        resolve ??= Dns.GetHostEntryAsync;
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var t = target.Trim().TrimStart('\\').TrimEnd('.');
         if (t.Length == 0) return [];
         set.Add(t);
-        if (!IPAddress.TryParse(t, out _) && t.Contains('.')) set.Add(t.Split('.')[0]);
 
-        try
+        async Task<(string Name, List<string> Ips)?> Lookup(string what)
         {
-            var lookup = Dns.GetHostEntryAsync(t);
-            if (await Task.WhenAny(lookup, Task.Delay(timeoutMs)) == lookup && lookup.IsCompletedSuccessfully)
+            try
             {
-                var e = lookup.Result;
-                if (!string.IsNullOrEmpty(e.HostName))
-                {
-                    set.Add(e.HostName.TrimEnd('.'));
-                    set.Add(e.HostName.Split('.')[0]);
-                }
-                foreach (var a in e.AddressList.Where(a => a.AddressFamily == AddressFamily.InterNetwork))
-                    set.Add(a.ToString());
+                var e = await resolve(what).WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
+                return (e.HostName?.TrimEnd('.') ?? "", e.AddressList.Where(a => a.AddressFamily == AddressFamily.InterNetwork).Select(a => a.ToString()).Distinct().ToList());
             }
+            catch { return null; } // DNS non risolve: si usa quanto scritto
         }
-        catch { /* DNS non risolve: si usa quanto scritto */ }
+
+        if (IPAddress.TryParse(t, out _))
+        {
+            if (await Lookup(t) is { } ptr && ptr.Name.Length > 0 && !IPAddress.TryParse(ptr.Name, out _)
+                && await Lookup(ptr.Name) is { } fwd && fwd.Ips.Count == 1 && fwd.Ips[0] == t)
+            {
+                set.Add(ptr.Name);
+                set.Add(ptr.Name.Split('.')[0]);
+            }
+            return set.ToList();
+        }
+
+        set.Add(t.Split('.')[0]);
+        if (await Lookup(t) is { } r)
+        {
+            if (r.Name.Length > 0 && !IPAddress.TryParse(r.Name, out _))
+            {
+                set.Add(r.Name);
+                set.Add(r.Name.Split('.')[0]);
+            }
+            foreach (var ip in r.Ips) set.Add(ip);
+        }
         return set.ToList();
     }
 }

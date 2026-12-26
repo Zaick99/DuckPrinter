@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DuckPrinterManager.Core.Models;
 using DuckPrinterManager.Core.Native;
 
@@ -20,6 +21,22 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
 
     public event Action? SessionChanged;
 
+    /// <summary>Accesso appena riuscito, prima di <see cref="SessionChanged"/>.</summary>
+    public event Action? LoggedIn;
+
+    /// <summary>Un'operazione AD e' stata rifiutata per la password: va verificata una volta sola.</summary>
+    public event Action? PasswordSuspect;
+
+    /// <summary>Il dominio non accetta piu' la password della sessione: niente operazioni finche' non si rifa' l'accesso.</summary>
+    public bool NeedsRenewal { get; private set; }
+
+    public void MarkRejected()
+    {
+        if (Session is null || NeedsRenewal) return;
+        NeedsRenewal = true;
+        SessionChanged?.Invoke();
+    }
+
     public bool IsLoggedIn => Session is not null;
     public bool CanEdit => Session is not null && (Session.CanEdit || config().ForceWriteMode);
     public bool CanCreate => Session is not null && (Session.CanCreate || config().ForceWriteMode);
@@ -40,6 +57,7 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
     private async Task<JsonElement> RunAsync(string action, object extra, PsCredentialInput? cred = null, int timeoutSec = 180)
     {
         var cfg = config();
+        var session = cred is null || cred == Credentials;
         cred ??= Credentials;
         var input = new Dictionary<string, object?>
         {
@@ -55,9 +73,14 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
         if (!res.HasResult) throw new AdException(res.ErrorText);
         var r = res.Result;
         if (r.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String && e.GetString() is { Length: > 0 } err)
+        {
+            if (session && action != "verify" && BadPassword.IsMatch(err)) PasswordSuspect?.Invoke();
             throw new AdException(err);
+        }
         return r;
     }
+
+    private static readonly Regex BadPassword = new(@"user name or password|nome utente o (la )?password|0x8007052E|rejected the client credentials|credenziali client", RegexOptions.IgnoreCase);
 
     public async Task<AdSession> LoginAsync(string user, string password)
     {
@@ -67,6 +90,8 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
         s.User = user.Trim();
         core.PutSecret(SecretName, password);
         Session = s;
+        NeedsRenewal = false;
+        LoggedIn?.Invoke();
         core.Log("INFO", $"AD: accesso come {s.User} - {(s.CanWrite ? "modifica abilitata" : "sola lettura")} ({string.Join("; ", s.Reasons)})");
         SessionChanged?.Invoke();
         return s;
@@ -96,6 +121,7 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
     {
         core.DropSecret(SecretName);
         Session = null;
+        NeedsRenewal = false;
         core.Log("INFO", "AD: disconnesso");
         SessionChanged?.Invoke();
     }
@@ -103,6 +129,7 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
     private void RequireLogin()
     {
         if (Session is null) throw new AdException("Accedere prima con credenziali di dominio");
+        if (NeedsRenewal) throw new AdException("Il dominio ha rifiutato la password della sessione: rifai l'accesso con quella attuale");
     }
 
     public async Task<AdSearchResult> SearchAsync(string term)
@@ -141,6 +168,7 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
         {
             u.Guid,
             u.DistinguishedName,
+            ExpectedSam = u.SamAccountName,
             OldMac = u.MacCurrent,
             NewMac = newMac,
             OldDesc = u.Description,
@@ -157,6 +185,15 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
         if (!CanEdit) throw new AdException("Le credenziali in uso non hanno permessi di modifica");
         var r = await RunAsync("delete", new { u.Guid, ExpectedSam = u.SamAccountName });
         return r.TryGetProperty("DistinguishedName", out var dn) ? dn.GetString() ?? u.DistinguishedName : u.DistinguishedName;
+    }
+
+    /// <summary>Rimette la password uguale al MAC, quella che la porta di rete si aspetta.</summary>
+    public async Task<ProbeResult> ResetPasswordAsync(AdUserInfo u)
+    {
+        RequireLogin();
+        if (!CanEdit) throw new AdException("Le credenziali in uso non hanno permessi di modifica");
+        var r = await RunAsync("resetpwd", new { u.Guid, ExpectedSam = u.SamAccountName, Probe = config().AutoLoginProbe });
+        return r.Deserialize<ProbeResult>(Json)!;
     }
 
     public async Task<AdCreateResult> CreateAsync(string macRaw, string description, Action<string>? progress = null)

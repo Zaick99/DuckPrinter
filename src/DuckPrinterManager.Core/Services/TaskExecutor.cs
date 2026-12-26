@@ -29,26 +29,26 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Cr
         // Se su questo PC se ne conosce uno che funziona, si parte da quello.
         var ad = await credentials.GetAsync(ct);
         if (ad is not null) ad = ad with { User = QualifyUser(ad.User, cfg.Domain) };
-        var adFirst = accounts.Get(task.Host) is { } known ? known == HostAccounts.Ad : cfg.DeployUseAdCredentials;
-        var creds = new List<PsCredentialInput?>();
-        if (ad is not null && adFirst) creds.Add(ad);
-        creds.Add(null);
-        if (ad is not null && !adFirst) creds.Add(ad);
+        var creds = accounts.Order(task.Host, ad, cfg.DeployUseAdCredentials);
         log("INFO", $"Host raggiungibile, avvio {(task.Action == TaskActions.Deploy ? "installazione" : "rimozione")} - account: " +
                     string.Join(" poi ", creds.Select(c => c?.User ?? $"{Environment.UserDomainName}\\{Environment.UserName} (Windows)")));
 
         object input;
         string? zip = null;
+        var shared = false; // zip nella cache, usato anche dagli altri PC
         if (task.Action == TaskActions.Deploy)
         {
             if (!Directory.Exists(p.DriverDir))
                 return TaskOutcome.Error($"Cartella driver non disponibile: {p.DriverDir}");
             // Il driver viaggia come UN solo file: copiare file per file pacchetti con migliaia di
             // file e cartelle profonde (Canon) falliva per lunghezza dei percorsi e sola lettura.
-            // .NET 8 legge percorsi lunghi senza limiti; lo zip si cancella a fine tentativo.
-            try { zip = await Task.Run(() => PackDriver(p.DriverDir, task.Id), ct); }
+            // .NET 8 legge percorsi lunghi senza limiti. Per un driver in cache lo zip e' uno per tutti i PC,
+            // altrimenti (cartella che puo' cambiare) si crea e si cancella a ogni tentativo.
+            shared = DriverCache.IsCached(p.DriverDir, AppPaths.DriverCache);
+            try { zip = shared ? await DriverCache.EnsureZipAsync(p.DriverDir, ct) : await Task.Run(() => PackDriver(p.DriverDir, task.Id), ct); }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex) { return TaskOutcome.Error($"Preparazione del driver non riuscita: {ex.Message}"); }
-            log("DEBUG", $"Driver compresso per l'invio: {new FileInfo(zip).Length / 1048576.0:N1} MB");
+            log("DEBUG", $"Driver pronto per l'invio: {new FileInfo(zip).Length / 1048576.0:N1} MB");
             input = new
             {
                 Action = "deploy",
@@ -95,6 +95,8 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Cr
                 Remove = new
                 {
                     Targets = targets.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                    // solo i nomi scritti dall'operatore si risolvono anche dal PC: non quelli ricavati da un IP
+                    ResolveNames = p.RemoveTargets.Where(t => !System.Net.IPAddress.TryParse(t.Trim(), out _)).ToList(),
                     p.RemoveAllNetwork,
                     p.RemovePorts,
                     p.RestartSetPrt,
@@ -107,13 +109,15 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Cr
 
         PsRunResult res;
         try { res = await ps.RunAsync("HostWorker.ps1", input, log, TimeSpan.FromSeconds(cfg.RemoteTimeoutSeconds + 120), ct); }
-        finally { if (zip is not null) TryDelete(zip); }
+        finally { if (zip is not null && !shared) TryDelete(zip); }
         if (!res.HasResult) return TaskOutcome.Error(res.ErrorText);
 
         var r = res.Result;
         var status = r.TryGetProperty("status", out var s) ? s.GetString() : "error";
         var msg = r.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+        // si ricorda solo l'account che ha portato a termine il lavoro, e si dimentica se non entra piu'
         if (r.TryGetProperty("account", out var acc) && acc.GetString() is { Length: > 0 } used) accounts.Set(task.Host, used);
+        else if (r.TryGetProperty("denied", out var den) && den.ValueKind == JsonValueKind.True) accounts.Forget(task.Host);
         if (r.TryGetProperty("badPassword", out var bad) && bad.ValueKind == JsonValueKind.True)
             await credentials.ReportBadPasswordAsync(ct);
         return status switch

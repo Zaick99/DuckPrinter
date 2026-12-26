@@ -78,6 +78,14 @@ public sealed class TaskRow : Observable
         TaskStatus.Running => "in corso dalle " + Fmt.When(Info.LastCheck),
         TaskStatus.Paused => "in pausa",
         TaskStatus.Expired => "scaduto",
+        // stesso PC, un task alla volta: dire quale tiene fermo questo, e se e' quello ad avere un problema
+        _ when Info.BlockedBy is { Length: > 0 } by => $"dopo {by}" + (Info.BlockedStatus switch
+        {
+            TaskStatus.Retry => " (in errore)",
+            TaskStatus.Paused => " (in pausa)",
+            TaskStatus.Running => " (in corso)",
+            _ => "",
+        }),
         _ => Fmt.Relative(Info.NextCheck),
     };
     public string LastText => string.IsNullOrEmpty(Info.LastError) ? Info.LastMessage : Info.LastError;

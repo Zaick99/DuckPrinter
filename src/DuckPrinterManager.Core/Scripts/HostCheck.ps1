@@ -17,6 +17,7 @@ $InfoBlock = {
     $ports = @{}
     Get-PrinterPort -ErrorAction SilentlyContinue | ForEach-Object { $ports[$_.Name] = [string]$_.PrinterHostAddress }
     @{
+        name     = $env:COMPUTERNAME
         os       = "$($os.Caption) $($os.Version)"
         user     = [string]$cs.UserName
         admin    = $id.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -74,6 +75,7 @@ try {
             if (-not $info) {
                 $spool = Get-CimInstance -CimSession $cs -ClassName Win32_Service -Filter "Name='Spooler'"
                 $info = @{
+                    name = [string]$os.CSName
                     os = "$($os.Caption) $($os.Version)"; user = [string](Get-CimInstance -CimSession $cs -ClassName Win32_ComputerSystem).UserName
                     admin = $true; spooler = [string]$spool.State; reboot = $false
                     freeGb = [math]::Round((Get-CimInstance -CimSession $cs -ClassName Win32_LogicalDisk -Filter "DeviceID='$($os.SystemDrive)'").FreeSpace / 1GB, 1)

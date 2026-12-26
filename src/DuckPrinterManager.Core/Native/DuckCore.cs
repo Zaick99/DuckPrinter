@@ -29,7 +29,9 @@ public sealed class DuckCore : IDisposable
     };
 
     private IntPtr _handle;
-    private readonly object _gate = new();
+    // chiamate in parallelo (la coda si protegge da se' in Rust), chiusura da sola: un salvataggio lento
+    // su disco non deve fermare interfaccia e task
+    private readonly ReaderWriterLockSlim _gate = new(LockRecursionPolicy.SupportsRecursion);
 
     public DuckCore()
     {
@@ -46,11 +48,13 @@ public sealed class DuckCore : IDisposable
 
     public JsonElement Call(string method, object? args = null)
     {
-        lock (_gate)
+        _gate.EnterReadLock();
+        try
         {
             ObjectDisposedException.ThrowIf(_handle == IntPtr.Zero, this);
             return Invoke(_handle, method, args);
         }
+        finally { _gate.ExitReadLock(); }
     }
 
     private static JsonElement Invoke(IntPtr core, string method, object? args)
@@ -119,7 +123,8 @@ public sealed class DuckCore : IDisposable
     public TaskInfo Finish(string id, string outcome, string message) =>
         Call<TaskInfo>("tasks.finish", new { now = Now, id, outcome, message });
 
-    public void Save(string path) => Call("tasks.save", new { path });
+    /// <summary>Salva la coda e restituisce la revisione scritta (puo' essere gia' superata al ritorno).</summary>
+    public ulong Save(string path) => Call("tasks.save", new { path }).GetProperty("revision").GetUInt64();
     public int Load(string path) => Call("tasks.load", new { now = Now, path }).GetProperty("loaded").GetInt32();
 
     // ---------- log ----------
@@ -134,12 +139,14 @@ public sealed class DuckCore : IDisposable
 
     public void Dispose()
     {
-        lock (_gate)
+        _gate.EnterWriteLock();
+        try
         {
             if (_handle == IntPtr.Zero) return;
             try { Invoke(_handle, "secret.clear", null); } catch { /* best effort */ }
             duck_core_destroy(_handle);
             _handle = IntPtr.Zero;
         }
+        finally { _gate.ExitWriteLock(); }
     }
 }

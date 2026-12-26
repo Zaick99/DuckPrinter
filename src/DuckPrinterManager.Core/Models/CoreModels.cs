@@ -66,6 +66,9 @@ public sealed class TaskInfo
     public int OfflineHits { get; set; }
     public string LastError { get; set; } = "";
     public string LastMessage { get; set; } = "";
+    /// <summary>Task dello stesso PC che va concluso prima di questo (vuoto se e' il primo della fila).</summary>
+    public string? BlockedBy { get; set; }
+    public string? BlockedStatus { get; set; }
 
     public TaskPayload GetPayload() =>
         Payload.ValueKind == JsonValueKind.Object ? Payload.Deserialize<TaskPayload>(TaskPayload.Json) ?? new() : new();

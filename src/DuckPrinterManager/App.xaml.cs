@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using DuckPrinterManager.Core.Services;
 using DuckPrinterManager.Dialogs;
 using DuckPrinterManager.Theme;
 
@@ -12,6 +13,13 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // prova di avvio chiesta dalla versione precedente prima di farsi sostituire: niente finestre, niente coda
+        if (e.Args.Contains(UpdateService.SelfTestArg))
+        {
+            Shutdown(AppHost.SelfTest() ? 0 : 1);
+            return;
+        }
 
         // Due istanze eseguirebbero due volte la stessa coda di task sugli stessi PC
         _single = new Mutex(true, @"Local\DuckPrinterManager.SingleInstance", out var first);
@@ -46,6 +54,7 @@ public partial class App : Application
         w.Show();
         try { Autostart.Repair(); } catch (Exception ex) { AppHost.TryLog("WARN", "Avvio con Windows: " + ex.Message); }
         Updater.Start();
+        if (AppHost.StartupProblem is { } problem) DuckDialog.Warning(w, "Dati non leggibili", problem);
         await AppHost.LoadRepartiAsync();
     }
 

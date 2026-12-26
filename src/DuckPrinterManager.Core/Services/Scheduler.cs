@@ -38,6 +38,11 @@ public sealed class Scheduler : IAsyncDisposable
     public void ApplyConfig()
     {
         var c = _config();
+        // ogni task occupa per brevi tratti dei thread (DNS, avvio di PowerShell): con il minimo predefinito,
+        // pari ai processori, 50 task insieme lasciavano interfaccia e scheduler in attesa per secondi
+        ThreadPool.GetMinThreads(out _, out var io);
+        var threads = Math.Min(2 * c.TaskMaxParallel + 32, 512);
+        ThreadPool.SetMinThreads(threads, Math.Max(io, threads));
         _core.Configure(c.TaskCheckMinutes * 60L, c.TaskBackoffBase * 60L, c.TaskBackoffMax * 60L, c.TaskMaxAgeHours * 3600L);
     }
 
@@ -59,7 +64,7 @@ public sealed class Scheduler : IAsyncDisposable
     public bool Cancel(string taskId)
     {
         if (!_running.TryGetValue(taskId, out var cts)) return false;
-        cts.Cancel();
+        try { cts.Cancel(); } catch (ObjectDisposedException) { return false; } // finito in questo istante
         return true;
     }
 
@@ -100,26 +105,29 @@ public sealed class Scheduler : IAsyncDisposable
             TaskOutcome outcome;
             try
             {
-                outcome = await _executor.ExecuteAsync(t, (lvl, msg) => _core.Log(lvl, msg, t.Id), cts.Token);
-            }
-            catch (OperationCanceledException) when (appCt.IsCancellationRequested)
-            {
-                return; // chiusura app: al riavvio il task riparte (Running -> Waiting al load)
-            }
-            catch (OperationCanceledException)
-            {
-                outcome = TaskOutcome.Error("Esecuzione annullata dall'utente");
-            }
-            catch (Exception ex)
-            {
-                outcome = TaskOutcome.Error(ex.Message);
+                try
+                {
+                    outcome = await _executor.ExecuteAsync(t, (lvl, msg) => _core.Log(lvl, msg, t.Id), cts.Token);
+                }
+                catch (OperationCanceledException) when (appCt.IsCancellationRequested)
+                {
+                    return; // chiusura app: al riavvio il task riparte (Running -> Waiting al load)
+                }
+                catch (OperationCanceledException)
+                {
+                    outcome = TaskOutcome.Error("Esecuzione annullata dall'utente");
+                }
+                catch (Exception ex)
+                {
+                    outcome = TaskOutcome.Error(ex.Message);
+                }
+                try { _core.Finish(t.Id, outcome.Outcome, outcome.Message); } catch (DuckCoreException) { /* task cancellato nel frattempo */ }
             }
             finally
             {
-                _running.TryRemove(t.Id, out _);
+                _running.TryRemove(new KeyValuePair<string, CancellationTokenSource>(t.Id, cts)); // dopo Finish: alla chiusura si aspetta che siano tutti qui
                 cts.Dispose();
             }
-            try { _core.Finish(t.Id, outcome.Outcome, outcome.Message); } catch (DuckCoreException) { /* task cancellato nel frattempo */ }
         });
     }
 
@@ -128,8 +136,7 @@ public sealed class Scheduler : IAsyncDisposable
         var rev = _core.Revision().Revision;
         if (rev == _savedRevision) return;
         if (!force && DateTime.UtcNow - _lastSave < TimeSpan.FromSeconds(3)) return;
-        _core.Save(AppPaths.Tasks);
-        _savedRevision = rev;
+        _savedRevision = _core.Save(AppPaths.Tasks);
         _lastSave = DateTime.UtcNow;
     }
 
@@ -155,17 +162,24 @@ public sealed class Scheduler : IAsyncDisposable
         _nextPrune = DateTime.UtcNow.AddHours(1);
         try
         {
-            var inUse = _core.ListTasks()
-                .Where(t => t.Status is not (Models.TaskStatus.Done or Models.TaskStatus.Expired))
-                .Select(t => t.GetPayload().DriverDir);
-            DriverCache.Prune(AppPaths.DriverCache, inUse);
+            PruneDrivers(_core);
         }
         catch { }
+    }
+
+    /// <summary>Toglie dalla cache i driver che nessun task in elenco usa.</summary>
+    public static int PruneDrivers(DuckCore core)
+    {
+        var tasks = core.ListTasks().Select(t => (t.Status, Dir: t.GetPayload().DriverDir)).ToList();
+        return DriverCache.Prune(AppPaths.DriverCache, tasks.Select(t => t.Dir),
+            tasks.Where(t => t.Status is not (Models.TaskStatus.Done or Models.TaskStatus.Expired)).Select(t => t.Dir));
     }
 
     public async ValueTask DisposeAsync()
     {
         _stop.Cancel();
+        // i PowerShell in corso vengono terminati: si aspetta che lo siano davvero prima di uscire
+        for (int i = 0; i < 50 && !_running.IsEmpty; i++) await Task.Delay(100);
         if (_loop is not null) { try { await _loop.WaitAsync(TimeSpan.FromSeconds(5)); } catch { } }
         try { PersistIfNeeded(true); FlushLogToFile(); } catch { }
         _stop.Dispose();

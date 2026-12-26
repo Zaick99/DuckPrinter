@@ -68,6 +68,19 @@ pub fn call(core: Option<&Core>, method: &str, args_json: &str) -> String {
             _ => err("metodo secret.* sconosciuto"),
         };
     }
+    if method == "tasks.save" {
+        let Some(p) = args.get("path").and_then(Value::as_str) else { return err("path mancante") };
+        // `saving` mette in fila i salvataggi; la coda resta bloccata solo per il tempo della copia
+        let _one = core.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let (snap, revision, n) = {
+            let s = core.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (s.snapshot(), s.revision, s.tasks.len())
+        };
+        return match TaskStore::write(&snap, p) {
+            Ok(()) => ok(json!({ "saved": n, "revision": revision })),
+            Err(e) => err(&e),
+        };
+    }
     let mut store = core.inner.lock().unwrap_or_else(|e| e.into_inner());
     match run_stateful(&mut store, method, &args) {
         Ok(v) => ok(v),
@@ -91,7 +104,18 @@ fn run_stateful(s: &mut TaskStore, method: &str, a: &Value) -> Result<Value, Str
             let allow = a.get("allow_duplicates").and_then(Value::as_bool).unwrap_or(false);
             Ok(serde_json::to_value(s.add(items, now, allow)).unwrap())
         }
-        "tasks.list" => Ok(serde_json::to_value(&s.tasks).unwrap()),
+        "tasks.list" => {
+            let mut list = serde_json::to_value(&s.tasks).unwrap();
+            let blockers = s.blockers();
+            for t in list.as_array_mut().into_iter().flatten() {
+                let by = t.get("id").and_then(Value::as_str).and_then(|id| blockers.get(id));
+                if let Some((id, status)) = by {
+                    t["blocked_by"] = json!(id);
+                    t["blocked_status"] = json!(status);
+                }
+            }
+            Ok(list)
+        }
         "tasks.get" => {
             let id = a.get("id").and_then(Value::as_str).unwrap_or("");
             s.find(id).map(|t| serde_json::to_value(t).unwrap()).ok_or_else(|| "task inesistente".into())
@@ -128,11 +152,6 @@ fn run_stateful(s: &mut TaskStore, method: &str, a: &Value) -> Result<Value, Str
             let outcome = a.get("outcome").and_then(Value::as_str).and_then(Outcome::parse).ok_or("outcome non valido")?;
             let msg = a.get("message").and_then(Value::as_str).unwrap_or("");
             s.finish(id, outcome, msg, now).map(|t| serde_json::to_value(t).unwrap()).ok_or_else(|| "task inesistente".into())
-        }
-        "tasks.save" => {
-            let p = a.get("path").and_then(Value::as_str).ok_or("path mancante")?;
-            s.save(p)?;
-            Ok(json!({ "saved": s.tasks.len() }))
         }
         "tasks.load" => {
             let p = a.get("path").and_then(Value::as_str).ok_or("path mancante")?;

@@ -120,7 +120,7 @@ impl Outcome {
 }
 
 #[derive(Serialize, Deserialize, Default)]
-struct Snapshot {
+pub struct Snapshot {
     version: u32,
     next_seq: u64,
     tasks: Vec<Task>,
@@ -171,19 +171,52 @@ impl TaskStore {
         self.tasks.iter_mut().find(|t| t.id == id)
     }
 
+    /// Un task e' un duplicato solo se ripete la FINE della coda del suo host: con "installa A" gia' in
+    /// coda, "togli tutto + installa A" va aggiunto intero, altrimenti resterebbe "installa A, togli
+    /// tutto" e il PC finirebbe senza stampanti.
     pub fn add(&mut self, items: Vec<NewTask>, now: i64, allow_duplicates: bool) -> AddReport {
         let mut rep = AddReport::default();
+        type Key = (String, String);
+        // per host: (id, chiave) dei task non conclusi, in ordine; e quanti dei nuovi ripetono la fine
+        let mut queue: HashMap<String, Vec<(String, Key)>> = HashMap::new();
+        let mut skip: HashMap<String, usize> = HashMap::new();
+        if !allow_duplicates {
+            let mut incoming: HashMap<String, Vec<Key>> = HashMap::new();
+            for it in &items {
+                incoming.entry(host_key(&it.host)).or_default().push((it.action.clone(), it.dedupe_key.clone()));
+            }
+            for t in self.tasks.iter().filter(|t| !t.status.is_final()) {
+                let hk = host_key(&t.host);
+                if incoming.contains_key(&hk) {
+                    queue.entry(hk).or_default().push((t.id.clone(), (t.action.clone(), t.dedupe_key.clone())));
+                }
+            }
+            for (hk, new) in &incoming {
+                let Some(old) = queue.get(hk) else { continue };
+                let n = (1..=new.len().min(old.len()))
+                    .rev()
+                    .find(|&n| old[old.len() - n..].iter().map(|x| &x.1).eq(new[..n].iter()))
+                    .unwrap_or(0);
+                skip.insert(hk.clone(), n);
+            }
+        }
         for it in items {
             let host = it.host.trim().to_string();
             if host.is_empty() {
                 continue;
             }
+            let hk = host_key(&host);
+            let key: Key = (it.action.clone(), it.dedupe_key.clone());
             if !allow_duplicates {
-                let hk = host_key(&host);
-                if let Some(ex) = self.tasks.iter().find(|t| {
-                    !t.status.is_final() && host_key(&t.host) == hk && t.action == it.action && t.dedupe_key == it.dedupe_key
-                }) {
-                    rep.duplicates.push(Duplicate { host, existing_id: ex.id.clone() });
+                let q = queue.entry(hk.clone()).or_default();
+                let left = skip.entry(hk.clone()).or_default();
+                if *left > 0 {
+                    rep.duplicates.push(Duplicate { host, existing_id: q[q.len() - *left].0.clone() });
+                    *left -= 1;
+                    continue;
+                }
+                if let Some(last) = q.last().filter(|x| x.1 == key) {
+                    rep.duplicates.push(Duplicate { host, existing_id: last.0.clone() });
                     continue;
                 }
             }
@@ -210,12 +243,32 @@ impl TaskStore {
                 last_message: String::new(),
             });
             self.logs.append(Some(&id), "TASK", &format!("Task creato: {} su {}", it.action, host), now);
+            if !allow_duplicates {
+                queue.entry(hk).or_default().push((id.clone(), key));
+            }
             rep.added.push(id);
         }
         if !rep.added.is_empty() {
             self.touch();
         }
         rep
+    }
+
+    /// Per ogni task in coda dietro a un altro dello stesso host: id e stato di chi lo tiene fermo.
+    pub fn blockers(&self) -> HashMap<String, (String, Status)> {
+        let mut head: HashMap<String, (String, Status)> = HashMap::new();
+        let mut out = HashMap::new();
+        for t in self.tasks.iter().filter(|t| !t.status.is_final()) {
+            match head.get(&host_key(&t.host)) {
+                Some(h) => {
+                    out.insert(t.id.clone(), h.clone());
+                }
+                None => {
+                    head.insert(host_key(&t.host), (t.id.clone(), t.status));
+                }
+            }
+        }
+        out
     }
 
     /// Seleziona i task da eseguire ora (li marca `Running`). Un solo task per host e in ordine di
@@ -273,6 +326,7 @@ impl TaskStore {
         t.last_message = message.to_string();
         let was_running = t.status == Status::Running;
         let log: (String, String);
+        let offline = outcome == Outcome::Offline;
         match outcome {
             Outcome::Ok => {
                 t.attempts += 1;
@@ -303,7 +357,12 @@ impl TaskStore {
             }
         }
         let snapshot = t.clone();
-        self.logs.append(Some(id), &log.0, &log.1, now);
+        if offline {
+            // un PC spento per settimane riempirebbe log e file della coda di righe identiche
+            self.logs.append_or_refresh(id, &log.0, &log.1, now);
+        } else {
+            self.logs.append(Some(id), &log.0, &log.1, now);
+        }
         self.touch();
         Some(snapshot)
     }
@@ -330,12 +389,14 @@ impl TaskStore {
             "expired" => self.tasks.iter().filter(|t| t.status == Status::Expired).map(|t| t.id.clone()).collect(),
             "errors" => self.tasks.iter().filter(|t| t.status == Status::Retry).map(|t| t.id.clone()).collect(),
             "duplicates" => {
-                let mut seen: HashSet<(String, String, String)> = HashSet::new();
+                // solo le ripetizioni consecutive sullo stesso host: togliere un task piu' avanti cambierebbe
+                // il risultato (installa A, togli tutto, installa A)
+                let mut last: HashMap<String, (String, String)> = HashMap::new();
                 let mut dup = Vec::new();
                 for t in self.tasks.iter().filter(|t| !t.status.is_final()) {
-                    let k = (host_key(&t.host), t.action.clone(), t.dedupe_key.clone());
-                    // il primo (seq piu' basso) resta; se e' in esecuzione resta comunque lui
-                    if !seen.insert(k) && t.status != Status::Running {
+                    let k = (t.action.clone(), t.dedupe_key.clone());
+                    let prev = last.insert(host_key(&t.host), k.clone());
+                    if prev.as_ref() == Some(&k) && t.status != Status::Running {
                         dup.push(t.id.clone());
                     }
                 }
@@ -447,9 +508,13 @@ impl TaskStore {
 
     // ---------- persistenza ----------
 
-    pub fn save(&self, path: &str) -> Result<(), String> {
-        let snap = Snapshot { version: 1, next_seq: self.next_seq, tasks: self.tasks.clone(), logs: self.logs.export_tasks() };
-        let json = serde_json::to_vec(&snap).map_err(|e| e.to_string())?;
+    /// Copia dello stato da scrivere: la scrittura su disco avviene poi senza tenere bloccata la coda.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot { version: 1, next_seq: self.next_seq, tasks: self.tasks.clone(), logs: self.logs.export_tasks() }
+    }
+
+    pub fn write(snap: &Snapshot, path: &str) -> Result<(), String> {
+        let json = serde_json::to_vec(snap).map_err(|e| e.to_string())?;
         let tmp = format!("{path}.tmp");
         {
             use std::io::Write;

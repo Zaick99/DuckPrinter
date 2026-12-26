@@ -24,7 +24,7 @@ public sealed class HostReport
 /// "Perche' su questo PC non va?": controlla nome, rete, porte, account e spooler con gli stessi
 /// accessi di un task, senza modificare nulla, e traduce il risultato in una cosa da fare.
 /// </summary>
-public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config, CredentialGuard credentials)
+public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config, CredentialGuard credentials, HostAccounts accounts)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
@@ -41,6 +41,7 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
 
     private sealed class Info
     {
+        public string Name { get; set; } = "";
         public string Os { get; set; } = "";
         public string User { get; set; } = "";
         public bool Admin { get; set; }
@@ -101,7 +102,7 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
         // ---- account
         var ad = await credentials.GetAsync(ct);
         if (ad is not null) ad = ad with { User = TaskExecutor.QualifyUser(ad.User, cfg.Domain) };
-        var creds = ad is null ? new List<PsCredentialInput?> { null } : [ad, null];
+        var creds = accounts.Order(host, ad, cfg.DeployUseAdCredentials); // lo stesso ordine di un task
         var res = await ps.RunAsync("HostCheck.ps1", new { Host = host, Creds = creds }, log, TimeSpan.FromMinutes(4), ct);
         if (!res.HasResult) { rep.Summary = res.ErrorText; return rep; }
         var r = res.Result.Deserialize<Result>(Json)!;
@@ -129,6 +130,12 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
         if (r.Info is { } i)
         {
             rep.Printers.AddRange(i.Printers);
+            if (WrongHost(host, i.Name))
+            {
+                Add(CheckState.Failed, "Identita'", $"Risponde il PC {i.Name}");
+                rep.Summary = $"Il nome {host} porta al PC {i.Name}: il DNS non e' aggiornato. I task si fermano senza toccare nulla finche' il record non e' corretto.";
+                return rep;
+            }
             Add(CheckState.Ok, "Sistema", i.Os.Trim() + (i.User.Length > 0 ? $" · collegato {i.User}" : " · nessun utente collegato"));
             if (!i.Admin) Add(CheckState.Failed, "Diritti", "L'account entra ma non e' amministratore");
             Add(i.Spooler == "Running" ? CheckState.Ok : CheckState.Warning, "Spooler di stampa", i.Spooler == "Running" ? "Attivo" : $"Non attivo ({i.Spooler}): il task prova ad avviarlo");
@@ -144,6 +151,15 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
             _ => $"Pronto: i task useranno {good.Who}{(good.Winrm == "" ? " tramite WinRM" : " tramite WMI")}.",
         };
         return rep;
+    }
+
+    /// <summary>Stessa regola dei payload (RemoteCommon.ps1): si confronta il nome breve, di 15 caratteri al massimo.</summary>
+    public static bool WrongHost(string asked, string actual)
+    {
+        if (actual.Length == 0 || IPAddress.TryParse(asked, out _) || asked.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return false;
+        var want = asked.Split('.')[0];
+        if (want.Length > 15 && actual.Length == 15) want = want[..15];
+        return !want.Equals(actual, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Short(string m)

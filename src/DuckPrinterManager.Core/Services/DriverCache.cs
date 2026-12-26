@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -29,7 +31,12 @@ public static class DriverCache
         if (Path.GetFullPath(sourceDir).StartsWith(Path.GetFullPath(cacheRoot), StringComparison.OrdinalIgnoreCase)) return sourceDir;
 
         var target = Path.Combine(cacheRoot, Fingerprint(sourceDir));
-        if (File.Exists(Path.Combine(target, Marker))) return target;
+        var marker = Path.Combine(target, Marker);
+        if (File.Exists(marker))
+        {
+            try { File.SetLastWriteTimeUtc(marker, DateTime.UtcNow); } catch { } // appena richiesta: Prune la lascia
+            return target;
+        }
 
         var tmp = target + ".tmp-" + Environment.ProcessId;
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
@@ -46,16 +53,65 @@ public static class DriverCache
         return target;
     }
 
-    /// <summary>Elimina dalla cache le cartelle non piu' usate da nessun task.</summary>
-    public static int Prune(string cacheRoot, IEnumerable<string> inUse)
+    /// <summary>Peso di una cartella driver: oltre il mezzo giga di solito contiene altro (interi CD, piu' modelli).</summary>
+    public static long SizeOf(string dir) => new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+
+    public static bool IsCached(string dir, string cacheRoot) =>
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(dir).TrimEnd('\\', '/')), Path.GetFullPath(cacheRoot).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Packing = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Lo zip di un driver in cache, creato una volta sola e condiviso da tutti i PC: con 50 task in
+    /// parallelo si comprimeva 50 volte la stessa cartella. Il contenuto della cache non cambia mai.
+    /// </summary>
+    public static async Task<string> EnsureZipAsync(string cachedDir, CancellationToken ct = default)
+    {
+        var dir = Path.GetFullPath(cachedDir).TrimEnd('\\', '/');
+        var zip = dir + ".zip";
+        var gate = Packing.GetOrAdd(zip, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (File.Exists(zip)) return zip;
+            var tmp = zip + ".tmp-" + Environment.ProcessId;
+            await Task.Run(() =>
+            {
+                File.Delete(tmp);
+                ZipFile.CreateFromDirectory(dir, tmp, CompressionLevel.Fastest, includeBaseDirectory: false);
+                File.Move(tmp, zip, true);
+            }, CancellationToken.None);
+            return zip;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>
+    /// Elimina dalla cache le cartelle che nessun task in elenco usa (anche concluso: si puo' riaprire) e
+    /// gli zip che nessun task ancora da eseguire usa. Restano le copie in corso e quelle di quest'ultima ora.
+    /// </summary>
+    public static int Prune(string cacheRoot, IEnumerable<string> inUse, IEnumerable<string>? pending = null)
     {
         if (!Directory.Exists(cacheRoot)) return 0;
-        var keep = new HashSet<string>(inUse.Where(p => !string.IsNullOrEmpty(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
+        static HashSet<string> Set(IEnumerable<string> paths) =>
+            new(paths.Where(p => !string.IsNullOrEmpty(p)).Select(p => Path.GetFullPath(p).TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
+        var keep = Set(inUse);
+        var zips = pending is null ? keep : Set(pending);
         int n = 0;
         foreach (var d in Directory.EnumerateDirectories(cacheRoot))
         {
             if (keep.Contains(Path.GetFullPath(d).TrimEnd('\\', '/'))) continue;
+            var marker = Path.Combine(d, Marker);
+            var fresh = File.Exists(marker) ? File.GetLastWriteTimeUtc(marker) : Directory.GetLastWriteTimeUtc(d);
+            if (fresh > DateTime.UtcNow.AddHours(-1)) continue;
             try { Directory.Delete(d, true); n++; } catch { }
+        }
+        foreach (var f in Directory.EnumerateFiles(cacheRoot, "*.zip*"))
+        {
+            var full = Path.GetFullPath(f);
+            if (full.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && zips.Contains(full[..^4])) continue;
+            if (File.GetLastWriteTimeUtc(f) > DateTime.UtcNow.AddHours(-1)) continue;
+            try { File.Delete(f); } catch { }
         }
         return n;
     }

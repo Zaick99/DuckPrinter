@@ -30,6 +30,7 @@ public sealed class PsRunResult
 public sealed class PowerShellRunner(string scriptsDir, Func<string?> configuredExe)
 {
     private static readonly JsonSerializerOptions InputJson = new() { PropertyNamingPolicy = null };
+    private const string IncludeRemoteCommon = "#INCLUDE RemoteCommon.ps1";
     private string? _exe;
     private bool _extracted;
     private readonly object _gate = new();
@@ -63,7 +64,9 @@ public sealed class PowerShellRunner(string scriptsDir, Func<string?> configured
         using var s = typeof(PowerShellRunner).Assembly.GetManifestResourceStream("Scripts." + name)
                       ?? throw new FileNotFoundException("script incorporato mancante: " + name);
         using var r = new StreamReader(s, Encoding.UTF8);
-        return r.ReadToEnd();
+        var text = r.ReadToEnd();
+        // i payload viaggiano da soli verso il PC: le funzioni comuni vengono inserite al loro interno
+        return text.Contains(IncludeRemoteCommon) ? text.Replace(IncludeRemoteCommon, GetScriptText("RemoteCommon.ps1")) : text;
     }
 
     /// <summary>Scrive gli script su disco (UTF-8 con BOM, cosi' anche PS 5.1 legge gli accenti).</summary>
@@ -111,15 +114,24 @@ public sealed class PowerShellRunner(string scriptsDir, Func<string?> configured
         string? resultLine = null;
 
         proc.Start();
-        var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input, InputJson)));
-        await proc.StandardInput.WriteLineAsync(payload);
-        proc.StandardInput.Close();
-
+        ChildProcesses.Attach(proc);
         var errTask = Task.Run(async () =>
         {
             string? l;
             while ((l = await proc.StandardError.ReadLineAsync()) is not null) lock (stderr) stderr.AppendLine(l);
         });
+
+        try
+        {
+            var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input, InputJson)));
+            await proc.StandardInput.WriteLineAsync(payload);
+            proc.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // PowerShell e' uscito prima di leggere (criteri di gruppo, script bloccato): il motivo e' in
+            // stderr, piu' utile di "Broken pipe"
+        }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(timeout);

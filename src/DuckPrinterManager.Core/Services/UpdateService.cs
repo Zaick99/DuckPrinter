@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -14,9 +17,12 @@ public sealed class UpdateException(string message, Exception? inner = null) : E
 /// Aggiornamento dell'eseguibile portabile dalle release di GitHub:
 ///   Check   : ultima release pubblicata; propone solo versioni piu' recenti di quella in uso
 ///   Download: in %APPDATA%\duck\DuckPrinter\tmp, accettato solo se l'SHA-256 coincide
-///   Stage   : copia accanto all'eseguibile (.new): qui emergono permessi e spazio mancanti
-///   Commit  : exe -> .old, .new -> exe. Windows permette di rinominare un exe in uso, non di
+///   Stage   : copia accanto all'eseguibile (.new.exe): qui emergono permessi e spazio mancanti
+///   SelfTest: la copia viene avviata una volta con --selftest: se criteri, antivirus o un difetto le
+///             impediscono di partire lo si scopre mentre la versione in uso e' ancora al suo posto
+///   Commit  : exe -> .old, .new.exe -> exe. Windows permette di rinominare un exe in uso, non di
 ///             sovrascriverlo; se il secondo passo fallisce si rimette al suo posto il vecchio.
+///   Rollback: se dopo lo scambio la versione nuova non parte, torna la vecchia.
 /// L'SHA-256 pubblicato con la release protegge da download incompleti o alterati lungo la strada;
 /// l'origine e' garantita da HTTPS verso GitHub (l'eseguibile non ha una firma Authenticode).
 /// </summary>
@@ -140,10 +146,61 @@ public sealed class UpdateService : IDisposable
         finally { TryDelete(part); }
     }
 
+    public const string SelfTestArg = "--selftest";
+
+    public static string StagedPath(string exe) => Path.ChangeExtension(exe, ".new.exe");
+
+    /// <summary>Eseguibile su una cartella di rete: altri PC lo stanno usando e non va scambiato sotto di loro.</summary>
+    public static bool IsShared(string exe)
+    {
+        if (exe.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(exe))!).DriveType == DriveType.Network; }
+        catch { return false; }
+    }
+
+    /// <summary>Avvia un eseguibile con --selftest (carica interfaccia, core nativo e script, poi esce con 0).</summary>
+    public static async Task SelfTestAsync(string exe, TimeSpan? timeout = null)
+    {
+        Process p;
+        try { p = Process.Start(new ProcessStartInfo(exe, SelfTestArg) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! })!; }
+        catch (Win32Exception ex)
+        {
+            throw new UpdateException($"Windows non permette di avviare la versione nuova ({ex.Message}): criteri di sicurezza o antivirus. Resta la versione attuale", ex);
+        }
+        using (p)
+        {
+            using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(60));
+            try { await p.WaitForExitAsync(cts.Token); }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                throw new UpdateException("La versione nuova non risponde alla prova di avvio: resta la versione attuale");
+            }
+            if (p.ExitCode != 0) throw new UpdateException($"La versione nuova non supera la prova di avvio (codice {p.ExitCode}): resta la versione attuale");
+        }
+    }
+
+    /// <summary>
+    /// Carica in memoria tutti gli assembly dell'app. In un eseguibile unico si leggono dal file solo al
+    /// primo uso: dopo lo scambio il file e' un altro, e il primo assembly mancante farebbe fallire l'uscita.
+    /// </summary>
+    public static int PreloadAssemblies(Assembly entry)
+    {
+        var seen = new HashSet<string>();
+        var todo = new Stack<Assembly>([entry]);
+        while (todo.Count > 0)
+            foreach (var name in todo.Pop().GetReferencedAssemblies())
+            {
+                if (!seen.Add(name.Name ?? "")) continue;
+                try { todo.Push(Assembly.Load(name)); } catch { /* riferimento mai usato e non incluso */ }
+            }
+        return seen.Count;
+    }
+
     /// <summary>Mette la versione nuova accanto a quella in uso, sullo stesso disco: Commit sara' un cambio di nome.</summary>
     public static void Stage(string downloaded, string exe)
     {
-        try { File.Copy(downloaded, exe + ".new", overwrite: true); }
+        try { File.Copy(downloaded, StagedPath(exe), overwrite: true); }
         catch (UnauthorizedAccessException ex)
         {
             throw new UpdateException($"Non si puo' scrivere in {Path.GetDirectoryName(exe)}: sposta l'eseguibile in una cartella tua (es. Documenti) oppure sostituiscilo a mano", ex);
@@ -152,10 +209,10 @@ public sealed class UpdateService : IDisposable
         TryDelete(downloaded);
     }
 
-    /// <summary>Scambia l'eseguibile. Dopo il ritorno il percorso di sempre contiene la versione nuova.</summary>
-    public static void Commit(string exe, string sha256)
+    /// <summary>Scambia l'eseguibile: il percorso di sempre contiene la versione nuova. Restituisce dove sta la vecchia.</summary>
+    public static string Commit(string exe, string sha256)
     {
-        var fresh = exe + ".new";
+        var fresh = StagedPath(exe);
         using (var s = File.OpenRead(fresh))
             if (Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant() != sha256)
                 throw new UpdateException("La copia della nuova versione e' danneggiata: aggiornamento annullato");
@@ -169,6 +226,7 @@ public sealed class UpdateService : IDisposable
             File.Move(exe, old);
             try { File.Move(fresh, exe); }
             catch { File.Move(old, exe); throw; }
+            return old;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -176,10 +234,21 @@ public sealed class UpdateService : IDisposable
         }
     }
 
+    /// <summary>Rimette la versione precedente al posto di quella nuova che non parte.</summary>
+    public static void Rollback(string exe, string old)
+    {
+        var bad = exe + ".bad";
+        TryDelete(bad);
+        File.Move(exe, bad);
+        try { File.Move(old, exe); }
+        catch { File.Move(bad, exe); throw; }
+        TryDelete(bad);
+    }
+
     /// <summary>Resti dell'aggiornamento precedente (il vecchio exe resta bloccato finche' il suo processo non e' uscito).</summary>
     public static async Task CleanupAsync(string exe, string tempDir)
     {
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 15; i++)
         {
             var left = Leftovers(exe, tempDir);
             foreach (var f in left) TryDelete(f);
@@ -195,7 +264,8 @@ public sealed class UpdateService : IDisposable
         {
             var name = Path.GetFileName(exe);
             list.AddRange(Directory.EnumerateFiles(Path.GetDirectoryName(exe)!, name + ".*")
-                .Where(f => Regex.IsMatch(Path.GetFileName(f)[name.Length..], @"^\.(new|old(-[0-9a-f]{32})?)$", RegexOptions.IgnoreCase)));
+                .Where(f => Regex.IsMatch(Path.GetFileName(f)[name.Length..], @"^\.(bad|old(-[0-9a-f]{32})?)$", RegexOptions.IgnoreCase)));
+            if (File.Exists(StagedPath(exe))) list.Add(StagedPath(exe));
             if (Directory.Exists(tempDir)) list.AddRange(Directory.EnumerateFiles(tempDir, "DuckPrinterManager-*.exe*"));
         }
         catch { }

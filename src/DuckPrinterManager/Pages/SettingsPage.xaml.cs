@@ -304,11 +304,8 @@ public partial class SettingsPage : UserControl, IPage
 
     private void OnPruneCache(object sender, RoutedEventArgs e)
     {
-        var inUse = AppHost.Core.ListTasks()
-            .Where(t => t.Status is not (Core.Models.TaskStatus.Done or Core.Models.TaskStatus.Expired))
-            .Select(t => t.GetPayload().DriverDir);
-        var n = DriverCache.Prune(AppPaths.DriverCache, inUse);
-        DuckDialog.Info(Owner, "Cache driver", $"Eliminate {n} copie di driver non piu' usate da task attivi.");
+        var n = Scheduler.PruneDrivers(AppHost.Core);
+        DuckDialog.Info(Owner, "Cache driver", $"Eliminate {n} copie di driver non piu' usate da nessun task in elenco.");
     }
 
     private void UpdateVersionInfo()

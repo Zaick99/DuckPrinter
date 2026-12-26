@@ -1,7 +1,7 @@
 # =====================================================================================
 #  Operazioni Active Directory per la pagina MAC AUTH (eseguito sul PC dell'operatore).
 #  Richiede il modulo ActiveDirectory (RSAT). Azioni:
-#    login | verify | search | probe | names | update | delete | create | dcs | groups
+#    login | verify | search | probe | names | update | resetpwd | delete | create | dcs | groups
 #  Esito: ##RESULT|{...}  oppure  ##RESULT|{ "error": "..." }
 # =====================================================================================
 . (Join-Path $PSScriptRoot 'Common.ps1')
@@ -29,7 +29,24 @@ function Get-MacMatchPattern([string]$Mac) {
     # MAC in qualunque notazione: separatore opzionale fra ogni coppia di cifre
     $parts = @()
     for ($i = 0; $i -lt 12; $i += 2) { $parts += [regex]::Escape($Mac.Substring($i, 2)) }
-    return ($parts -join '[:\-\.\s]?')
+    # senza altre cifre esadecimali attorno: non un pezzo di un codice piu' lungo
+    return '(?<![0-9a-fA-F])' + ($parts -join '[:\-\.\s]?') + '(?![0-9a-fA-F])'
+}
+
+function Test-DuckInOu($User) {
+    # le stampanti stanno in una OU precisa: la ricerca copre tutto il dominio, ma si modifica, si elimina
+    # e si prova la password solo li' dentro, mai sull'account di una persona
+    $ou = ([string]$in.Ou).Trim()
+    return ($ou -and ([string]$User.DistinguishedName).EndsWith(",$ou", [StringComparison]::OrdinalIgnoreCase))
+}
+
+function Assert-DuckTarget($User, [string]$What) {
+    $dn = [string]$User.DistinguishedName
+    if (-not (Test-DuckInOu $User)) { throw "L'utenza $dn non e' nella OU configurata ($($in.Ou)): $What rifiutata" }
+    $expected = [string]$in.ExpectedSam
+    if ($expected -and [string]$User.SamAccountName -ne $expected) {
+        throw "L'utenza e' cambiata nel frattempo (sAMAccountName ora '$($User.SamAccountName)', atteso '$expected'): ripeti la ricerca"
+    }
 }
 
 function ConvertTo-LdapFilterValue([string]$s) {
@@ -86,13 +103,23 @@ function Invoke-DuckSafeProbe($User, [string]$Password) {
     # Mai provocare un blocco account: si salta se l'utente e' gia' a un passo dalla soglia.
     if (-not $User.Enabled) { return @{ Status = 'skipped'; Detail = 'account disabilitato' } }
     if ($User.LockedOut) { return @{ Status = 'skipped'; Detail = 'account bloccato' } }
+    if (-not (Test-DuckInOu $User)) { return @{ Status = 'skipped'; Detail = 'utenza fuori dalla OU delle stampanti' } }
     try {
-        $pol = Get-ADDefaultDomainPasswordPolicy @Script:AdParams
+        # un criterio specifico (PSO) sull'utenza o su un suo gruppo prevale su quello del dominio
+        $pol = $null
+        try { $pol = Get-ADUserResultantPasswordPolicy -Identity $User.ObjectGUID @Script:AdParams } catch { }
+        if (-not $pol) {
+            # la presenza di un PSO si vede anche senza poterne leggere il contenuto
+            $pso = $null
+            try { $pso = (Get-ADUser -Identity $User.ObjectGUID -Properties 'msDS-ResultantPSO' @Script:AdParams).'msDS-ResultantPSO' } catch { }
+            if ($pso) { return @{ Status = 'skipped'; Detail = 'criterio password specifico non leggibile: soglia di blocco sconosciuta' } }
+            $pol = Get-ADDefaultDomainPasswordPolicy @Script:AdParams
+        }
         $thr = [int]$pol.LockoutThreshold
         if ($thr -gt 0 -and [int]$User.badPwdCount -ge ($thr - 1)) {
             return @{ Status = 'skipped'; Detail = "badPwdCount $($User.badPwdCount) vicino alla soglia di blocco ($thr)" }
         }
-    } catch { }
+    } catch { return @{ Status = 'skipped'; Detail = 'soglia di blocco non leggibile: ' + (Get-DuckInnerError $_).Message } }
     return Test-DuckMacLogin $User.SamAccountName $User.UserPrincipalName $Password
 }
 
@@ -101,7 +128,8 @@ function Get-ObjectCurrentMac($User) {
     if ($m) { return @($m, 'SamAccountName') }
     foreach ($pair in @(@('UserPrincipalName', $User.UserPrincipalName), @('Name', $User.Name), @('Description', $User.Description))) {
         $v = [string]$pair[1]
-        if ($v -match '([0-9a-fA-F]{2}[:\-\.]?){5}[0-9a-fA-F]{2}') {
+        # 12 sole cifre decimali di fila sono piu' facilmente un numero di inventario o di telefono
+        if ($v -match '(?<![0-9a-fA-F])([0-9a-fA-F]{2}[:\-\.]?){5}[0-9a-fA-F]{2}(?![0-9a-fA-F])' -and $matches[0] -notmatch '^\d+$') {
             $m = Format-DuckMac $matches[0]
             if ($m) { return @($m, $pair[0]) }
         }
@@ -126,6 +154,7 @@ function ConvertTo-DuckUser($u) {
         PasswordLastSet = Format-DuckDate $u.PasswordLastSet; LastLogonDate = Format-DuckDate $u.LastLogonDate
         WhenCreated = Format-DuckDate $u.whenCreated; WhenChanged = Format-DuckDate $u.whenChanged
         MemberOf = $groups; MacCurrent = $mc[0]; MacSource = $mc[1]; ArpMac = ''; ArpIp = ''; Probe = $null
+        InOu = [bool](Test-DuckInOu $u)
     }
 }
 
@@ -322,6 +351,7 @@ try {
             $oldMac = Format-DuckMac ([string]$in.OldMac)
             $res = @{ Changed = @(); Failed = @(); PasswordSet = $false; DescUpdated = $false; NewDn = ''; Probe = $null }
             $u = Get-DuckUserByGuid $guid
+            Assert-DuckTarget $u 'modifica'
 
             if ($newMac -and $newMac -ne $oldMac) {
                 $clash = Get-ADUser -Filter "SamAccountName -eq '$newMac'" @Script:AdParams | Where-Object { [string]$_.ObjectGUID -ne $guid }
@@ -340,7 +370,7 @@ try {
                     Set-ADUser -Identity ([guid]$guid) -SamAccountName $newMac -UserPrincipalName "$newMac@$($Script:Domain)" @Script:AdParams
                     $res.Changed += "sAMAccountName/UPN = $newMac (nessun MAC precedente rilevato)"
                 }
-                Set-ADAccountPassword -Identity ([guid]$guid) -Reset -NewPassword (ConvertTo-SecureString $newMac -AsPlainText -Force) @Script:AdParams
+                Set-ADAccountPassword -Identity ([guid]$guid) -Reset -NewPassword (ConvertTo-DuckSecure $newMac) @Script:AdParams
                 $res.PasswordSet = $true
             }
 
@@ -360,20 +390,25 @@ try {
             Write-DuckResult $res
         }
 
+        'resetpwd' {
+            $u = Get-DuckUserByGuid ([string]$in.Guid)
+            Assert-DuckTarget $u 'reimpostazione della password'
+            $mac = Format-DuckMac ([string]$u.SamAccountName)
+            if (-not $mac) { throw "Il nome di accesso '$($u.SamAccountName)' non e' un MAC: password non modificata" }
+            Set-ADAccountPassword -Identity $u.ObjectGUID -Reset -NewPassword (ConvertTo-DuckSecure $mac) @Script:AdParams
+            Write-DuckLog 'INFO' "Password di $($u.Name) reimpostata al MAC"
+            $probe = @{ Status = ''; Detail = '' }
+            if ($in.Probe) { Start-Sleep -Seconds 2; $probe = Invoke-DuckSafeProbe (Get-DuckUserByGuid ([string]$in.Guid)) $mac }
+            Write-DuckResult $probe
+        }
+
         'delete' {
             # Eliminazione definitiva dell'utenza (oggetto ritrovato per GUID, non per nome).
             # Guardie: solo dentro la OU configurata e solo se l'oggetto e' ancora quello mostrato.
             $guid = [string]$in.Guid
             $u = Get-DuckUserByGuid $guid
             $dn = [string]$u.DistinguishedName
-            $ou = ([string]$in.Ou).Trim()
-            if ($ou -and -not $dn.EndsWith(",$ou", [StringComparison]::OrdinalIgnoreCase)) {
-                throw "L'utenza $dn non e' nella OU configurata ($ou): eliminazione rifiutata"
-            }
-            $expected = [string]$in.ExpectedSam
-            if ($expected -and [string]$u.SamAccountName -ne $expected) {
-                throw "L'utenza e' cambiata nel frattempo (sAMAccountName ora '$($u.SamAccountName)', atteso '$expected'): ripeti la ricerca"
-            }
+            Assert-DuckTarget $u 'eliminazione'
             # 1) cancellazione normale: basta "Elimina" sull'utenza o "Elimina oggetti Utente" sulla OU.
             #    (-Recursive usa il controllo LDAP Tree Delete, che richiede il diritto "Elimina
             #    sottoalbero", quasi mai delegato: era la causa di "insufficient access rights".)
@@ -434,7 +469,7 @@ try {
             $p = @{
                 Name = $name; DisplayName = $name; GivenName = $name; SamAccountName = $mac; UserPrincipalName = $upn
                 Description = [string]$in.Desc; Path = $ou; Enabled = $true; PasswordNeverExpires = $true; CannotChangePassword = $true
-                AccountPassword = (ConvertTo-SecureString $temp -AsPlainText -Force)
+                AccountPassword = (ConvertTo-DuckSecure $temp)
             } + $Script:AdParams
             New-ADUser @p
             Write-DuckLog 'INFO' "Creato $name ($mac) in $ou"
@@ -445,15 +480,22 @@ try {
                 try { Add-ADGroupMember -Identity ([string]$g) -Members $mac @Script:AdParams; $ok += [string]$g }
                 catch { $ko += ('{0}: {1}' -f $g, (Get-DuckInnerError $_).Message) }
             }
-            Set-ADAccountPassword -Identity $mac -Reset -NewPassword (ConvertTo-SecureString $mac -AsPlainText -Force) @Script:AdParams
+            # senza questo passo l'utenza esiste ma la stampante non entra in rete: un DC appena raggiunto puo'
+            # non vederla ancora, quindi si riprova; se non riesce lo si dice, e la scheda ha "Reimposta password"
+            $pwErr = ''
+            for ($i = 1; $i -le 3; $i++) {
+                try { Set-ADAccountPassword -Identity $mac -Reset -NewPassword (ConvertTo-DuckSecure $mac) @Script:AdParams; $pwErr = ''; break }
+                catch { $pwErr = (Get-DuckInnerError $_).Message; if ($i -lt 3) { Start-Sleep -Seconds 2 } }
+            }
+            if ($pwErr) { Write-DuckLog 'ERR' "Password di $name non impostata al MAC: $pwErr" }
 
             $probe = $null
-            if ($in.Probe) {
+            if ($in.Probe -and -not $pwErr) {
                 Start-Sleep -Seconds 2
                 $u = Get-ADUser -Identity $mac -Properties $Script:UserProps @Script:AdParams
                 $probe = Invoke-DuckSafeProbe $u $mac
             }
-            Write-DuckResult @{ Ok = $true; Name = $name; Mac = $mac; Upn = $upn; GroupsOk = $ok; GroupsFailed = $ko; Probe = $probe }
+            Write-DuckResult @{ Ok = $true; Name = $name; Mac = $mac; Upn = $upn; GroupsOk = $ok; GroupsFailed = $ko; PasswordError = $pwErr; Probe = $probe }
         }
 
         'dcs' {

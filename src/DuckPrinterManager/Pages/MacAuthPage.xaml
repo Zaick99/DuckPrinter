@@ -71,15 +71,19 @@
           </Grid>
           <Border x:Name="ProbeBox" Grid.Row="1" Style="{StaticResource WellBox}" Margin="20,0,20,10" Padding="12,8">
             <Grid>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,120,0">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,270,0">
                 <TextBlock x:Name="ProbeGlyph" Style="{StaticResource Icon}" FontSize="16" Margin="0,0,10,0"/>
                 <StackPanel>
                   <TextBlock x:Name="ProbeText" FontWeight="SemiBold" TextWrapping="Wrap"/>
                   <TextBlock x:Name="ProbeDetail" Style="{StaticResource TxtCaption}" TextWrapping="Wrap"/>
                 </StackPanel>
               </StackPanel>
-              <Button x:Name="BtnProbe" Style="{StaticResource QuietBtn}" Height="28" HorizontalAlignment="Right" Click="OnProbe"
-                      Content="Prova login" ToolTip="Bind LDAP sul DC con utente = MAC e password = MAC"/>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="BtnResetPwd" Style="{StaticResource QuietBtn}" Height="28" Margin="0,0,6,0" Click="OnResetPwd"
+                        Content="Reimposta password" ToolTip="Rimette la password uguale al MAC"/>
+                <Button x:Name="BtnProbe" Style="{StaticResource QuietBtn}" Height="28" Click="OnProbe"
+                        Content="Prova login" ToolTip="Bind LDAP sul DC con utente = MAC e password = MAC"/>
+              </StackPanel>
             </Grid>
           </Border>
           <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,0,8">

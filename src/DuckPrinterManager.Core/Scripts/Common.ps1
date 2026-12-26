@@ -28,10 +28,16 @@ function Write-DuckResult {
     [Console]::Out.Flush()
 }
 
+# ConvertTo-SecureString -AsPlainText finirebbe nel registro eventi con la password in chiaro, dove e'
+# attiva la registrazione dei moduli PowerShell (evento 4103): un oggetto .NET no
+function ConvertTo-DuckSecure([string]$Text) {
+    return (New-Object System.Net.NetworkCredential('', $Text)).SecurePassword
+}
+
 function New-DuckCredential {
     param($Cred)
     if ($Cred -and $Cred.User) {
-        $sec = ConvertTo-SecureString ([string]$Cred.Password) -AsPlainText -Force
+        $sec = ConvertTo-DuckSecure ([string]$Cred.Password)
         return New-Object System.Management.Automation.PSCredential([string]$Cred.User, $sec)
     }
     return $null

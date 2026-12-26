@@ -65,8 +65,11 @@ public partial class MainWindow : Window
         StatusRight.Text = "v" + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "");
         Updater.Changed += UpdateUpdateButton;
         AppHost.CredentialsRejected += user => Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsActive) Attention.Flash(this); // spesso l'app lavora ridotta a icona
             Toast.Warning("Password rifiutata dal dominio", $"I task non useranno piu' {user}, per non bloccare l'account. Rifai l'accesso con la password attuale.",
-                "Accedi", () => new LoginDialog(this).ShowDialog()));
+                "Accedi", () => new LoginDialog(this).ShowDialog());
+        });
         Navigate(NavDeploy);
     }
 
@@ -205,6 +208,7 @@ public partial class MainWindow : Window
             AccountInitials.SetResourceReference(TextBlock.ForegroundProperty, "LabelSecondary");
             AccountName.Text = "Accedi";
             AccountSub.Text = "Active Directory";
+            AccountSub.SetResourceReference(TextBlock.ForegroundProperty, "LabelTertiary");
             AccountDot.SetResourceReference(Shape.FillProperty, "LabelQuaternary");
             BtnAccount.ToolTip = "Accedi con un account di dominio";
             return;
@@ -224,14 +228,21 @@ public partial class MainWindow : Window
         AccountDuck.Visibility = Visibility.Visible;
         Fx.Pop(AccountDuck);
         AccountName.Text = name;
-        AccountSub.Text = write ? "Modifica abilitata" : "Sola lettura";
-        AccountDot.SetResourceReference(Shape.FillProperty, write ? "Green" : "Blue");
+        var renew = AppHost.Ad.NeedsRenewal;
+        AccountSub.Text = renew ? "Password da rinnovare" : write ? "Modifica abilitata" : "Sola lettura";
+        AccountSub.SetResourceReference(TextBlock.ForegroundProperty, renew ? "Red" : "LabelTertiary");
+        AccountDot.SetResourceReference(Shape.FillProperty, renew ? "Red" : write ? "Green" : "Blue");
+        if (renew)
+        {
+            BtnAccount.ToolTip = $"Il dominio ha rifiutato la password di {s.User}: i task non la usano.\n\nClic per rifare l'accesso";
+            return;
+        }
         BtnAccount.ToolTip = $"{s.User}\nDC: {s.DcUsed}\n{string.Join("\n", s.Reasons)}\n\nClic per disconnettere";
     }
 
     private void OnLogin(object sender, RoutedEventArgs e)
     {
-        if (AppHost.Ad.IsLoggedIn)
+        if (AppHost.Ad.IsLoggedIn && !AppHost.Ad.NeedsRenewal)
         {
             if (DuckDialog.Confirm(this, "Disconnessione", "Chiudere la sessione Active Directory? La password viene cancellata dalla memoria.", "Esci")) AppHost.Ad.Logout();
             return;
@@ -241,7 +252,7 @@ public partial class MainWindow : Window
 
     public bool EnsureLogin()
     {
-        if (AppHost.Ad.IsLoggedIn) return true;
+        if (AppHost.Ad.IsLoggedIn && !AppHost.Ad.NeedsRenewal) return true;
         return new LoginDialog(this).ShowDialog() == true;
     }
 

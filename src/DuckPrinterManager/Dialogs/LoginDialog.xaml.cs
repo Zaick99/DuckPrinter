@@ -75,7 +75,7 @@ public partial class LoginDialog : Window
             _ticker.Stop();
             var cfg = AppHost.Config.Clone();
             cfg.LastUser = user;
-            AppHost.SaveConfig(cfg);
+            try { AppHost.SaveConfig(cfg); } catch (Exception ex) { AppHost.TryLog("WARN", "Utente non ricordato: " + ex.Message); }
             TxtPwd.Clear();
 
             var write = AppHost.Ad.CanEdit || AppHost.Ad.CanCreate;

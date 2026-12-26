@@ -16,9 +16,21 @@ public sealed class CredentialGuard(Func<PsCredentialInput?> session, Func<PsCre
     private PsCredentialInput? _current;
     private DateTime _checkedAt;
     private bool _rejected;
+    private int _renewed;
+    private long _loginTicks;
 
     /// <summary>La password della sessione e' stata rifiutata dal dominio.</summary>
     public event Action<string>? Rejected;
+
+    /// <summary>
+    /// Accesso appena riuscito: si riparte da capo anche se la password e' la stessa (account sbloccato,
+    /// scadenza prorogata), che dal solo confronto delle credenziali non si vedrebbe.
+    /// </summary>
+    public void Renewed()
+    {
+        Interlocked.Exchange(ref _loginTicks, DateTime.UtcNow.Ticks);
+        Interlocked.Exchange(ref _renewed, 1);
+    }
 
     /// <summary>Le credenziali della sessione se utilizzabili, altrimenti null.</summary>
     public Task<PsCredentialInput?> GetAsync(CancellationToken ct = default) => CheckAsync(Validity, ct);
@@ -35,16 +47,19 @@ public sealed class CredentialGuard(Func<PsCredentialInput?> session, Func<PsCre
         {
             var cred = session();
             if (cred is null) { _current = null; return null; }
+            if (Interlocked.Exchange(ref _renewed, 0) == 1) _current = null;
             if (cred != _current)
             {
-                // nuovo accesso: il login l'ha appena verificata
-                (_current, _checkedAt, _rejected) = (cred, DateTime.UtcNow, false);
+                // nuovo accesso: vale la verifica fatta dal login, che puo' essere di ore fa
+                var login = Interlocked.Read(ref _loginTicks);
+                (_current, _checkedAt, _rejected) = (cred, login == 0 ? DateTime.UtcNow : new DateTime(login, DateTimeKind.Utc), false);
             }
-            else if (!_rejected && DateTime.UtcNow - _checkedAt > maxAge)
+            if (!_rejected && DateTime.UtcNow - _checkedAt > maxAge)
             {
                 var state = await verify(cred);
                 _checkedAt = DateTime.UtcNow;
-                if (state == CredentialState.Rejected) { _rejected = true; rejectedUser = cred.User; }
+                // se nel frattempo l'utente ha rifatto l'accesso, il rifiuto riguarda la password vecchia
+                if (state == CredentialState.Rejected && Volatile.Read(ref _renewed) == 0) { _rejected = true; rejectedUser = cred.User; }
             }
             usable = _rejected ? null : cred;
         }

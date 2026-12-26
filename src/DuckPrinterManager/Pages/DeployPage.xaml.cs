@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -738,33 +739,44 @@ public partial class DeployPage : UserControl, IPage
     {
         List<NewTask> tasks;
         string what;
+        var at = StartAt;
         if (Install)
         {
+            // tutto cio' che l'operatore ha scelto si legge ADESSO: durante la copia dei driver la pagina
+            // resta visibile, e un elenco svuotato o cambiato finirebbe nei task
             var d = _driver!;
             var driverOnly = ChkDriverOnly.IsChecked == true;
-            var driverDir = d.RootDir;
-            if (AppHost.Config.CacheDrivers)
-            {
-                BtnNext.IsEnabled = false;
-                TxtNext.Text = "Copia driver...";
-                try { driverDir = await Task.Run(() => DriverCache.Ensure(d.RootDir, AppPaths.DriverCache)); }
-                catch (Exception ex) { DuckDialog.Error(Owner, "Copia driver", "Impossibile copiare i driver nella cache locale:\n" + ex.Message); return; }
-                finally { BtnNext.IsEnabled = true; TxtNext.Text = "Programma installazione"; }
-            }
-            TaskPayload Payload(string mode) => new()
+            var payload = new TaskPayload
             {
                 DriverName = d.DriverName,
-                DriverDir = driverDir,
+                DriverDir = d.RootDir,
                 InfRelPath = d.InfRelPath,
                 PrinterName = driverOnly ? "" : RenderedName,
                 PrinterAddress = driverOnly ? "" : ValidAddress ?? "",
-                DefaultMode = driverOnly ? DefaultModes.None : mode,
+                DefaultMode = driverOnly ? DefaultModes.None : _defaultMode,
                 RestartSetPrt = ChkSetPrt.IsChecked == true,
                 DriverOnly = driverOnly,
             };
-            tasks = PreRemovalTasks()
-                .Concat(DuckTasks.Deploy(DefHosts, Payload(_defaultMode)))
-                .Concat(DuckTasks.Deploy(NoDefHosts, Payload(DefaultModes.None))).ToList();
+            List<string> withDefault = [.. DefHosts], without = [.. NoDefHosts];
+            var pre = PreRemovalTasks();
+            if (AppHost.Config.CacheDrivers)
+            {
+                IsEnabled = false;
+                TxtNext.Text = "Copia driver...";
+                try
+                {
+                    var size = await Task.Run(() => DriverCache.SizeOf(d.RootDir));
+                    if (size > 500L * 1024 * 1024 && !DuckDialog.Confirm(Owner, "Cartella driver molto grande",
+                            $"{d.RootDir}\npesa {size / 1048576.0:N0} MB, e viene inviata per intero a ogni PC.\n\nDi solito basta la sottocartella con il file INF del modello: scegliendo quella l'installazione e' molto piu' veloce.", "Continua comunque"))
+                        return;
+                    payload.DriverDir = await Task.Run(() => DriverCache.Ensure(d.RootDir, AppPaths.DriverCache));
+                }
+                catch (Exception ex) { DuckDialog.Error(Owner, "Copia driver", "Impossibile copiare i driver nella cache locale:\n" + ex.Message); return; }
+                finally { IsEnabled = true; TxtNext.Text = "Programma installazione"; }
+            }
+            var plain = JsonSerializer.Deserialize<TaskPayload>(JsonSerializer.Serialize(payload))!;
+            plain.DefaultMode = DefaultModes.None;
+            tasks = pre.Concat(DuckTasks.Deploy(withDefault, payload)).Concat(DuckTasks.Deploy(without, plain)).ToList();
             what = "installazione";
         }
         else
@@ -783,7 +795,6 @@ public partial class DeployPage : UserControl, IPage
             what = "rimozione";
         }
 
-        var at = StartAt;
         foreach (var t in tasks) t.NextCheck = at;
         var rep = AppHost.Core.AddTasks(tasks);
         AppHost.Core.Log("TASK", $"Programmati {rep.Added.Count} task di {what}" + (rep.Duplicates.Count > 0 ? $" ({rep.Duplicates.Count} duplicati ignorati)" : ""));
@@ -804,7 +815,7 @@ public partial class DeployPage : UserControl, IPage
         TxtDoneText.Text = (at is null ? "Partono subito" : $"Partono non prima di {DateTimeOffset.FromUnixTimeSeconds(at.Value).LocalDateTime:dddd dd/MM HH:mm}")
                            + ", uno alla volta per PC e nell'ordine in cui li hai programmati."
                            + (pre ? " Su ogni PC la rimozione della vecchia stampante viene eseguita prima dell'installazione." : "")
-                           + (rep.Duplicates.Count > 0 ? $" {rep.Duplicates.Count} PC avevano gia' lo stesso task e sono stati saltati." : "")
+                           + (rep.Duplicates.Count > 0 ? $" {rep.Duplicates.Count} task erano gia' in coda e non sono stati ripetuti." : "")
                            + (AppHost.Core.Revision().Paused ? " Attenzione: lo scheduler e' in pausa." : "");
         BtnSameOther.Visibility = Install ? Visibility.Visible : Visibility.Collapsed;
         NavBar.Visibility = Visibility.Collapsed;

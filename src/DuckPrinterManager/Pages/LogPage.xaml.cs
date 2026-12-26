@@ -50,7 +50,8 @@ public partial class LogPage : UserControl, IPage
         Fx.CountTo(StatErr, _err);
         TxtLast.Text = "ultimo " + entries[^1].Time.ToString("HH:mm:ss");
         UpdateEmpty();
-        if (_all.Count > MaxRows) { _all.RemoveRange(0, _all.Count - MaxRows); Rebuild(); }
+        // si taglia a blocchi: ricostruire l'elenco a ogni lettura bloccava la pagina oltre le 5000 righe
+        if (_all.Count > MaxRows + 1000) { _all.RemoveRange(0, _all.Count - MaxRows); Rebuild(); }
         if (ChkFollow.IsChecked == true && _view.Count > 0) LstLog.ScrollIntoView(_view[^1]);
     }
 

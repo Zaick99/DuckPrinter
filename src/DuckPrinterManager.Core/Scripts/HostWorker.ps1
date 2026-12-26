@@ -12,8 +12,8 @@
 # =====================================================================================
 . (Join-Path $PSScriptRoot 'Common.ps1')
 
-# account: quello con cui il payload e' partito ('ad' | 'windows'), ricordato per il prossimo task
-$result = @{ status = 'error'; message = ''; transport = ''; account = ''; badPassword = $false }
+# account: quello che ha concluso il lavoro ('ad' | 'windows'), ricordato per il prossimo task
+$result = @{ status = 'error'; message = ''; transport = ''; account = ''; denied = $false; badPassword = $false }
 
 # "Accesso negato" in tutte le lingue/forme con cui arriva da WinRM, SMB e DCOM
 $DeniedPattern = 'Accesso negato|Access is denied|Access denied|0x80070005|E_ACCESSDENIED|Errore di accesso|Logon failure|nome utente o la password|user name or password|unknown user name|non e'' stato possibile autenticare|account.*(disabilitato|disabled|bloccato|locked)'
@@ -35,6 +35,7 @@ try {
     $root    = ([string]$in.RemoteDir).TrimEnd('\')
     if ($root -notmatch '^([A-Za-z]):(\\.*)?$') { throw "RemoteDir deve essere un percorso locale (es. C:\Windows\Temp\DuckPM): $root" }
     $driveLetter = $matches[1]; $rest = $matches[2]
+    if (-not $rest) { throw "RemoteDir deve essere una cartella, non la radice del disco: $root" }
 
     $isDeploy = ($in.Action -eq 'deploy')
     $cfg = $null
@@ -74,6 +75,32 @@ try {
         return -not (Test-Path -LiteralPath $Path)
     }
 
+    # Cartella del job: nome casuale, creata ora e gia' con i permessi ai soli SYSTEM e Administrators.
+    # C:\Windows\Temp e' scrivibile da ogni utente: dentro una cartella comune un utente del PC potrebbe
+    # prepararla prima e sostituire driver o script, che qui girano da amministratore.
+    # Gira sia in locale (percorso UNC, anche PowerShell 7) sia sul PC remoto (5.1).
+    $NewJobBlock = {
+        param([string]$Path, [string]$Id)
+        $parent = [System.IO.Path]::GetDirectoryName($Path)
+        if (-not [System.IO.Directory]::Exists($parent)) { [void][System.IO.Directory]::CreateDirectory($parent) }
+        if ([System.IO.Directory]::Exists($Path) -or [System.IO.File]::Exists($Path)) { throw "$Path esiste gia'" }
+        $make = {
+            param([bool]$WithOwner)
+            $sec = New-Object System.Security.AccessControl.DirectorySecurity
+            $sec.SetAccessRuleProtection($true, $false)
+            foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+                $who = New-Object System.Security.Principal.SecurityIdentifier($sid)
+                $sec.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+                if ($WithOwner -and $sid -eq 'S-1-5-32-544') { $sec.SetOwner($who) }
+            }
+            if ($PSVersionTable.PSVersion.Major -ge 6) { [void][System.IO.FileSystemAclExtensions]::CreateDirectory($sec, $Path) }
+            else { [void][System.IO.Directory]::CreateDirectory($Path, $sec) }
+        }
+        # proprietario Administrators: e' cio' che poi autorizza la pulizia; se l'account non puo' assegnarlo, senza
+        try { & $make $true } catch { & $make $false }
+        [System.IO.File]::WriteAllText("$Path\.duckpm", $Id)
+    }
+
     # ================================================================ un tentativo completo con UN account
     function Invoke-Attempt($credIn) {
         $cred    = New-DuckCredential $credIn
@@ -81,10 +108,11 @@ try {
         # nome corto: i pacchetti driver (Canon...) hanno cartelle profonde e Windows PowerShell 5.1
         # sul PC remoto non va oltre 260 caratteri. Il file .duckpm marca le cartelle nostre.
         $jobId   = [guid]::NewGuid().ToString('N').Substring(0, 8)
-        $jobDir  = "$root\$jobId"                           # percorso visto dal PC remoto
+        $jobDir  = "$root-$jobId"                           # percorso visto dal PC remoto
         Write-DuckLog 'DEBUG' "Cartella temporanea sul PC: $jobDir (task $($in.TaskId))"
-        $att = @{ ok = $false; final = $null; transport = ''; errors = @(); ran = $false; denied = $false; badPassword = $false; who = $who }
+        $att = @{ ok = $false; final = $null; transport = ''; errors = @(); ran = $false; denied = $false; payloadDenied = $false; badPassword = $false; who = $who }
         $drive = $null; $session = $null; $smbRoot = $null; $smbError = ''
+        $script:driverSent = $false   # lo zip e' gia' nella cartella del job
         $script:jobCreated = $false   # la cartella sul PC esiste solo se SMB o WinRM sono arrivati a crearla
 
         Write-DuckLog 'INFO' "Account: $who"
@@ -100,15 +128,15 @@ try {
                     if (-not (Test-Path -LiteralPath $unc)) { throw "share $unc non accessibile (accesso negato o share amministrative disattivate)" }
                     $smbRoot = "$unc$rest"
                 }
-                New-Item -ItemType Directory -Path "$smbRoot\$jobId" -Force | Out-Null
-                Set-Content -LiteralPath "$smbRoot\$jobId\.duckpm" -Value ([string]$in.TaskId)
+                & $NewJobBlock "$unc$rest-$jobId" ([string]$in.TaskId)
                 $script:jobCreated = $true
                 Write-DuckLog 'DEBUG' "SMB: $unc accessibile"
             } catch {
                 $smbRoot = $null
                 $smbError = (Get-DuckInnerError $_).Message
                 if (Test-Denied $smbError) { $att.denied = $true }
-                if ($cred -and (Test-BadPassword $smbError)) { $att.badPassword = $true; $att.errors += "SMB: $smbError" }
+                # la password rifiutata e' anche un "accesso negato": si passa comunque all'altro account
+                if ($cred -and (Test-BadPassword $smbError)) { $att.badPassword = $true; $att.denied = $true; $att.errors += "SMB: $smbError" }
                 if ($att.badPassword) { Write-DuckLog 'WARN' "Password rifiutata per ${who}: non insisto con gli altri metodi ($smbError)" }
                 else { Write-DuckLog 'WARN' "SMB non disponibile ($smbError): provo solo WinRM" }
             }
@@ -117,17 +145,18 @@ try {
                 $o = @{}
                 foreach ($p in $cfg.PSObject.Properties) { $o[$p.Name] = $p.Value }
                 [void]$o.Remove('LocalDriverZip')
+                $o['Host'] = $h; $o['WorkRoot'] = $root; $o['JobDir'] = $jobDir
                 if ($isDeploy) { $o['DriverDir'] = "$jobDir\d"; $o['DriverZip'] = "$jobDir\d.zip" }
                 $o['TaskId'] = [string]$in.TaskId
                 return ($o | ConvertTo-Json -Depth 6 -Compress)
             }
 
             $zipLocal = [string]$cfg.LocalDriverZip
-            if ($isDeploy -and $smbRoot) {
-                try {
-                    Copy-Item -LiteralPath $zipLocal -Destination "$smbRoot\$jobId\d.zip" -Force
-                    Write-DuckLog 'INFO' ("Driver inviato via SMB ({0:N1} MB)" -f ((Get-Item -LiteralPath $zipLocal).Length / 1MB))
-                } catch { Write-DuckLog 'WARN' "Copia SMB fallita: $($_.Exception.Message)"; $smbError = $_.Exception.Message; $smbRoot = $null }
+            function Send-DriverViaSmb {
+                if (-not $isDeploy -or $script:driverSent) { return }
+                Copy-Item -LiteralPath $zipLocal -Destination "$unc$rest-$jobId\d.zip" -Force
+                $script:driverSent = $true
+                Write-DuckLog 'INFO' ("Driver inviato via SMB ({0:N1} MB)" -f ((Get-Item -LiteralPath $zipLocal).Length / 1MB))
             }
 
             # ------------------------------------------------------------ trasporto 1: WinRM
@@ -136,16 +165,26 @@ try {
                 $p = @{ ComputerName = $h; SessionOption = $so; ErrorAction = 'Stop' }
                 if ($cred) { $p['Credential'] = $cred }
                 $script:session = New-PSSession @p
-                if (-not $smbRoot) {
-                    Invoke-Command -Session $script:session -ScriptBlock {
-                        param($d, $id)
-                        New-Item -ItemType Directory -Path $d -Force | Out-Null
-                        Set-Content -LiteralPath (Join-Path $d '.duckpm') -Value $id
-                    } -ArgumentList $jobDir, ([string]$in.TaskId)
+                if (-not $smbRoot -and -not $script:jobCreated) {
+                    Invoke-Command -Session $script:session -ScriptBlock $NewJobBlock -ArgumentList $jobDir, ([string]$in.TaskId)
                     $script:jobCreated = $true
-                    if ($isDeploy) {
-                        Write-DuckLog 'INFO' 'Invio del driver via WinRM (Copy-Item -ToSession, un solo file)'
-                        Copy-Item -LiteralPath $zipLocal -Destination "$jobDir\d.zip" -ToSession $script:session -Force
+                }
+                if ($isDeploy -and -not $script:driverSent) {
+                    # driver gia' installato (altra stampante dello stesso modello): inutile inviare centinaia di MB
+                    $present = $false
+                    try {
+                        $present = Invoke-Command -Session $script:session -ArgumentList ([string]$cfg.DriverName) -ScriptBlock {
+                            param($n) [bool](Get-PrinterDriver -Name $n -ErrorAction SilentlyContinue)
+                        }
+                    } catch { }
+                    if ($present -eq $true) { Write-DuckLog 'INFO' "Driver gia' presente sul PC: non serve inviarlo" }
+                    else {
+                        if ($smbRoot) { try { Send-DriverViaSmb } catch { Write-DuckLog 'WARN' "Copia SMB fallita: $($_.Exception.Message)" } }
+                        if (-not $script:driverSent) {
+                            Write-DuckLog 'INFO' 'Invio del driver via WinRM (Copy-Item -ToSession, un solo file)'
+                            Copy-Item -LiteralPath $zipLocal -Destination "$jobDir\d.zip" -ToSession $script:session -Force
+                            $script:driverSent = $true
+                        }
                     }
                 }
                 $raw = Invoke-Command -Session $script:session -ScriptBlock ([scriptblock]::Create([string]$in.PayloadText)) -ArgumentList (New-RemoteConfigJson)
@@ -156,9 +195,10 @@ try {
             function Invoke-ViaWmi {
                 if (-not $smbRoot) { throw "WMI richiede la share amministrativa per scambiare i file, che non e' disponibile: $smbError" }
                 $enc = New-Object System.Text.UTF8Encoding($true)
-                $smbJob = "$smbRoot\$jobId"
-                [System.IO.File]::WriteAllText((Convert-Path -LiteralPath $smbJob) + '\payload.ps1', [string]$in.PayloadText, $enc)
-                [System.IO.File]::WriteAllText((Convert-Path -LiteralPath $smbJob) + '\cfg.json', (New-RemoteConfigJson), $enc)
+                $smbJob = "$unc$rest-$jobId"
+                Send-DriverViaSmb
+                [System.IO.File]::WriteAllText($smbJob + '\payload.ps1', [string]$in.PayloadText, $enc)
+                [System.IO.File]::WriteAllText($smbJob + '\cfg.json', (New-RemoteConfigJson), $enc)
                 $runner = @"
 `$ErrorActionPreference = 'Stop'
 try {
@@ -169,7 +209,7 @@ try {
 [System.IO.File]::WriteAllText('$jobDir\result.tmp', [string]`$txt, (New-Object System.Text.UTF8Encoding(`$false)))
 Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
 "@
-                [System.IO.File]::WriteAllText((Convert-Path -LiteralPath $smbJob) + '\run.ps1', $runner, $enc)
+                [System.IO.File]::WriteAllText($smbJob + '\run.ps1', $runner, $enc)
 
                 $so = New-CimSessionOption -Protocol Dcom
                 $p = @{ ComputerName = $h; SessionOption = $so; ErrorAction = 'Stop' }
@@ -202,6 +242,8 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
                     $att.ran = $true              # il payload e' partito: l'account va bene
                     if ($r.ok) { $att.ok = $true; break }
                     $att.errors += "${t}: $($r.message)"
+                    # entrato ma senza diritti di amministratore: l'altro account puo' riuscire
+                    if (Test-Denied ([string]$r.message)) { $att.payloadDenied = $true; $att.denied = $true }
                     Write-DuckLog 'WARN' "$t ha eseguito il payload ma l'operazione non e' riuscita: $($r.message)"
                     break                          # stesso payload, stesso esito con un altro trasporto
                 } catch {
@@ -209,7 +251,7 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
                     $att.errors += "${t}: $msg"
                     Write-DuckLog 'WARN' "$t non disponibile: $msg"
                     if (Test-Denied $msg) { $att.denied = $true }
-                    if ($cred -and (Test-BadPassword $msg)) { $att.badPassword = $true }
+                    if ($cred -and (Test-BadPassword $msg)) { $att.badPassword = $true; $att.denied = $true }
                 }
             }
         } finally {
@@ -219,8 +261,8 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
                 if ($script:session) {
                     $gone = Invoke-Command -Session $script:session -ScriptBlock $RemoveTreeBlock -ArgumentList $jobDir
                 } elseif ($smbRoot) {
-                    # percorso del PSDrive (porta con se' le credenziali dell'account in uso)
-                    $gone = & $RemoveTreeBlock "$smbRoot\$jobId"
+                    # il PSDrive ancora aperto tiene valide le credenziali anche per il percorso \\host
+                    $gone = & $RemoveTreeBlock "$unc$rest-$jobId"
                 }
             } catch { }
             if (-not $script:jobCreated) { }   # mai creata (accesso negato): niente da togliere
@@ -238,8 +280,8 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
         $a = Invoke-Attempt $c
         $attempts += $a
         if ($a.badPassword) { $result.badPassword = $true }
-        if ($a.ran) { $result.account = $(if ($c) { 'ad' } else { 'windows' }) }
-        if ($a.ok -or $a.ran -or -not $a.denied) { break }
+        if ($a.ok) { $result.account = $(if ($c) { 'ad' } else { 'windows' }) }
+        if ($a.ok -or -not $a.denied -or ($a.ran -and -not $a.payloadDenied)) { break }
         Write-DuckLog 'WARN' "Accesso negato a $h per $($a.who)"
     }
     $last = $attempts[-1]
@@ -248,7 +290,8 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
         $result.status = 'ok'
         $result.transport = $last.transport
         $result.message = "$($last.final.message) [via $($last.transport) come $($last.who)]"
-    } elseif (-not $last.ran -and $last.denied) {
+    } elseif ($last.denied -and (-not $last.ran -or $last.payloadDenied)) {
+        $result.denied = $true
         # solo "accesso negato": il problema sono i permessi, non la rete
         $whoList = ($attempts | ForEach-Object { $_.who }) -join ', '
         $hint = if ($result.badPassword) {
