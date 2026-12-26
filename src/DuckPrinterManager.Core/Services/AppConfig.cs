@@ -25,7 +25,7 @@ public sealed class AppConfig
     public bool ForceWriteMode { get; set; }
     public string LastUser { get; set; } = "EXAMPLE\\";
 
-    /// <summary>Password di passaggio per la creazione (protetta con DPAPI per l'utente corrente).</summary>
+    /// <summary>Password di passaggio per la creazione (protetta con DPAPI per l'utente corrente). Vuota = casuale per ogni utenza.</summary>
     public string DefaultPasswordProtected { get; set; } = "";
 
     // ---- Deploy ----
@@ -46,6 +46,7 @@ public sealed class AppConfig
     public string RemoteWorkDir { get; set; } = DefaultRemoteWorkDir;
 
     public const string DefaultRemoteWorkDir = @"C:\Windows\Temp\DuckPM";
+    private const string PublishedDefaultPasswordSha256 = "9AE6F1EBE543E36C6308E12DB3DFDD0B7B8474A8038395511927912C43E89250";
     private const string OldRemoteWorkDir = @"C:\ProgramData\DuckPM";
     public bool DeployUseAdCredentials { get; set; } = true;
     public bool CacheDrivers { get; set; } = true;
@@ -68,6 +69,14 @@ public sealed class AppConfig
     public bool DucksAnimate { get; set; } = true;
     public bool WindowTranslucent { get; set; }
     public string PowerShellPath { get; set; } = "";
+
+    // ---- Aggiornamenti ----
+    /// <summary>Cerca una versione nuova su GitHub all'avvio e ogni 12 ore.</summary>
+    public bool UpdateCheck { get; set; } = true;
+    /// <summary>Scarica in sottofondo e installa alla chiusura dell'app.</summary>
+    public bool UpdateOnExit { get; set; }
+    /// <summary>Ultima versione avviata: serve a dire che l'aggiornamento e' riuscito.</summary>
+    public string LastVersion { get; set; } = "";
 
     // compatibilita' con lo script originale (letta una volta e migrata)
     [JsonPropertyName("UserPrefix")] public string? LegacyUserPrefix { get; set; }
@@ -104,7 +113,10 @@ public sealed class AppConfig
             DefaultPassword = LegacyDefaultPassword;
         LegacyUserPrefix = null;
         LegacyDefaultPassword = null;
-        if (string.IsNullOrEmpty(DefaultPasswordProtected)) DefaultPassword = "Pippopippo1234!";
+        // le versioni fino alla 2.0.3 avevano una password predefinita scritta nel codice pubblico: chi
+        // non l'aveva cambiata passa a quella casuale, generata per ogni utenza (campo vuoto)
+        if (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(DefaultPassword))) == PublishedDefaultPasswordSha256)
+            DefaultPasswordProtected = "";
         ADGroups = ADGroups.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         SetPrtPaths = SetPrtPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim().TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (SetPrtPaths.Count == 0) SetPrtPaths.Add(@"C:\set_prt");
@@ -154,7 +166,8 @@ public sealed class AppConfig
         }
         set
         {
-            var raw = Encoding.UTF8.GetBytes(value ?? "");
+            if (string.IsNullOrEmpty(value)) { DefaultPasswordProtected = ""; return; }
+            var raw = Encoding.UTF8.GetBytes(value);
             if (OperatingSystem.IsWindows())
                 raw = ProtectedData.Protect(raw, Entropy, DataProtectionScope.CurrentUser);
             DefaultPasswordProtected = Convert.ToBase64String(raw);
@@ -174,6 +187,7 @@ public static class AppPaths
 
     public static string Config => Path.Combine(Root, "duck_config.json");
     public static string Tasks => Path.Combine(Root, "duck_tasks.json");
+    public static string HostAccounts => Path.Combine(Root, "duck_hosts.json");
     public static string LogFile => Path.Combine(Root, "duck_printer_manager.log");
     public static string DriverCache => Path.Combine(Root, "_driver_cache");
     public static string ScriptsDir => Path.Combine(Root, "ps");

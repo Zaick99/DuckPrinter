@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using DuckPrinterManager.Core.Models;
 using DuckPrinterManager.Core.Native;
 using DuckPrinterManager.Core.Services;
 using DuckPrinterManager.Dialogs;
@@ -62,7 +63,41 @@ public partial class MainWindow : Window
 
         NavArea.SizeChanged += (_, _) => { if (_current is not null) Fx.MoveIndicator(NavPill, _current, NavArea, true); };
         StatusRight.Text = "v" + (typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "");
+        Updater.Changed += UpdateUpdateButton;
+        AppHost.CredentialsRejected += user => Dispatcher.BeginInvoke(() =>
+            Toast.Warning("Password rifiutata dal dominio", $"I task non useranno piu' {user}, per non bloccare l'account. Rifai l'accesso con la password attuale.",
+                "Accedi", () => new LoginDialog(this).ShowDialog()));
         Navigate(NavDeploy);
+    }
+
+    // ---------------------------------------------------------------- aggiornamenti
+    private void UpdateUpdateButton()
+    {
+        BtnUpdate.Visibility = Updater.Phase is UpdatePhase.Available or UpdatePhase.Downloading or UpdatePhase.Ready ? Visibility.Visible : Visibility.Collapsed;
+        BtnUpdate.IsEnabled = Updater.Phase != UpdatePhase.Downloading;
+        BtnUpdate.Content = Updater.Phase switch
+        {
+            UpdatePhase.Downloading => $"Scarico la {Updater.Info?.Version}... {Updater.Progress:P0}",
+            UpdatePhase.Ready => $"Riavvia per la {Updater.Info?.Version}",
+            _ => $"Aggiorna alla {Updater.Info?.Version}",
+        };
+    }
+
+    private async void OnUpdate(object sender, RoutedEventArgs e) => await Updater.InstallAsync();
+
+    // ---------------------------------------------------------------- barra delle applicazioni
+    private int _wasActive;
+
+    /// <summary>Avanzamento sull'icona e, a coda conclusa, un avviso: spesso l'app lavora ridotta a icona.</summary>
+    private void UpdateTaskbar(QueueStats s)
+    {
+        var active = s.Running + s.Waiting + s.Retry;
+        TaskbarInfo.ProgressState = s.Running == 0 ? System.Windows.Shell.TaskbarItemProgressState.None
+            : s.Retry > 0 ? System.Windows.Shell.TaskbarItemProgressState.Paused : System.Windows.Shell.TaskbarItemProgressState.Normal;
+        TaskbarInfo.ProgressValue = s.Total == 0 ? 0 : (double)s.Done / s.Total;
+        if (_wasActive > 0 && active == 0 && s.Done > 0)
+            Toast.Success("Coda conclusa", $"{s.Done} task completati" + (s.Expired > 0 ? $", {s.Expired} scaduti." : "."), "Vedi", () => Navigate("tasks"));
+        _wasActive = active;
     }
 
     /// <summary>
@@ -141,6 +176,7 @@ public partial class MainWindow : Window
             SchedProgress.Value = s.Total == 0 ? 0 : (double)s.Done / s.Total;
             SchedPercent.Text = s.Total == 0 ? "" : $"{s.Done}/{s.Total}";
             Fx.Pulse(SchedDot, running > 0 && !r.Paused);
+            UpdateTaskbar(s);
             var active = s.Running + s.Waiting + s.Retry;
             TasksBadge.Visibility = active > 0 ? Visibility.Visible : Visibility.Collapsed;
             TasksBadgeText.Text = active > 999 ? "999+" : active.ToString();

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using DuckPrinterManager.Core.Models;
+using DuckPrinterManager.Core.Services;
 using DuckPrinterManager.Dialogs;
 using DuckPrinterManager.Ui;
 using TaskStatus = DuckPrinterManager.Core.Models.TaskStatus;
@@ -268,6 +269,26 @@ public partial class TasksPage : UserControl, IPage
     {
         if (!NeedSelection()) return;
         foreach (var r in Selected.Take(5)) TaskLogWindow.Open(Owner, r.Id);
+    }
+
+    private void OnHostCheck(object sender, RoutedEventArgs e)
+    {
+        if (!NeedSelection()) return;
+        foreach (var h in Selected.Select(r => r.Host).Distinct(StringComparer.OrdinalIgnoreCase).Take(3)) new HostCheckWindow(Owner, h).Show();
+    }
+
+    private void OnExport(object sender, RoutedEventArgs e)
+    {
+        var rows = Selected.Count > 0 ? Selected : _rows.ToList();
+        if (rows.Count == 0) { DuckDialog.Info(Owner, "Esporta", "Non c'e' nessun task da esportare con il filtro attuale."); return; }
+        var dlg = new Microsoft.Win32.SaveFileDialog { FileName = $"task_{DateTime.Now:yyyy-MM-dd_HHmm}.csv", Filter = "CSV per Excel (*.csv)|*.csv" };
+        if (dlg.ShowDialog(Owner) != true) return;
+        try
+        {
+            System.IO.File.WriteAllText(dlg.FileName, TaskReport.ToCsv(rows.Select(r => r.Info)));
+            Toast.Success("Elenco esportato", $"{rows.Count} task in {System.IO.Path.GetFileName(dlg.FileName)}");
+        }
+        catch (Exception ex) { DuckDialog.Error(Owner, "Esportazione non riuscita", ex.Message); }
     }
 
     private void OnDoubleClick(object sender, MouseButtonEventArgs e)

@@ -42,7 +42,10 @@ public partial class App : Application
         Ui.Fx.EnableHighFrameRate();
         var w = new MainWindow();
         MainWindow = w;
+        if (e.Args.Contains(Autostart.MinimizedArg)) w.WindowState = WindowState.Minimized;
         w.Show();
+        try { Autostart.Repair(); } catch (Exception ex) { AppHost.TryLog("WARN", "Avvio con Windows: " + ex.Message); }
+        Updater.Start();
         await AppHost.LoadRepartiAsync();
     }
 
@@ -59,7 +62,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         AppHost.Stop();
-        _single?.Dispose();
+        _single?.Dispose(); // prima del riavvio: la nuova istanza deve trovare il posto libero
+        if (AppHost.Scheduler is not null) Updater.OnExit();
         base.OnExit(e);
     }
 }

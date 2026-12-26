@@ -13,6 +13,11 @@ public static class AppHost
     public static AdService Ad { get; private set; } = null!;
     public static Scheduler Scheduler { get; private set; } = null!;
     public static Reparti Reparti { get; } = new();
+    public static HostDiagnostics Diagnostics { get; private set; } = null!;
+    private static HostAccounts _hostAccounts = null!;
+
+    /// <summary>Il dominio ha rifiutato la password della sessione (utente): i task non la usano piu'.</summary>
+    public static event Action<string>? CredentialsRejected;
 
     public static event Action? ConfigChanged;
     public static event Action? RepartiChanged;
@@ -36,7 +41,15 @@ public static class AppHost
         }
         Core.Log("INFO", $"PowerShell: {Ps.Executable}");
 
-        var exec = new TaskExecutor(Ps, () => Config, () => Ad.Credentials);
+        var guard = new CredentialGuard(() => Ad.Credentials, Ad.VerifyAsync);
+        guard.Rejected += user =>
+        {
+            Core.Log("ERR", $"Il dominio rifiuta la password di {user} (cambiata, scaduta o account bloccato): i task non la usano piu' finche' non rifai l'accesso");
+            CredentialsRejected?.Invoke(user);
+        };
+        _hostAccounts = new HostAccounts(AppPaths.HostAccounts);
+        Diagnostics = new HostDiagnostics(Ps, () => Config, guard);
+        var exec = new TaskExecutor(Ps, () => Config, guard, _hostAccounts);
         Scheduler = new Scheduler(Core, exec, () => Config);
         Scheduler.Start(paused: !Config.SchedulerAutoStart);
 
@@ -61,6 +74,7 @@ public static class AppHost
         cfg.Clamp();
         cfg.Save(AppPaths.Config);
         var repartiChanged = !string.Equals(cfg.RepartiFile, Config.RepartiFile, StringComparison.OrdinalIgnoreCase);
+        if (cfg.DeployUseAdCredentials != Config.DeployUseAdCredentials) _hostAccounts.Clear();
         Config = cfg;
         Theme.ThemeManager.SetTranslucent(cfg.WindowTranslucent);
         Ps.ResetExecutable();
@@ -80,13 +94,16 @@ public static class AppHost
 
     public static void TryLog(string level, string msg)
     {
-        try { Core?.Log(level, msg); } catch { }
+        // lo scheduler riporta gia' sul file il log del core: qui si scrive solo se il core non c'e'
+        try { if (Core is not null) { Core.Log(level, msg); return; } } catch { }
         try { File.AppendAllText(AppPaths.LogFile, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level,-5}] {msg}{Environment.NewLine}"); } catch { }
     }
 
     public static void Stop()
     {
-        try { Scheduler?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(8)); } catch { }
+        // fuori dal thread dell'interfaccia: qui e' bloccato in attesa, e le continuazioni che lo aspettano
+        // non finirebbero mai (8 secondi persi e salvataggio finale della coda saltato)
+        try { if (Scheduler is { } s) Task.Run(() => s.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(8)); } catch { }
         try { Core?.Dispose(); } catch { }
     }
 }

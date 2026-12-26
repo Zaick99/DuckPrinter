@@ -83,6 +83,12 @@ public partial class TaskLogWindow : Window
         if (dlg.ShowDialog(this) == true) File.WriteAllText(dlg.FileName, string.Join(Environment.NewLine, _rows.Select(r => r.ToString())));
     }
 
+    private void OnHostCheck(object sender, RoutedEventArgs e)
+    {
+        try { new HostCheckWindow(this, AppHost.Core.GetTask(_id).Host).Show(); }
+        catch (DuckCoreException) { /* task eliminato nel frattempo */ }
+    }
+
     private void OnCheckNow(object sender, RoutedEventArgs e)
     {
         AppHost.Core.CheckNow([_id]);

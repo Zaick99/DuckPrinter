@@ -14,7 +14,7 @@ public sealed record TaskOutcome(string Outcome, string Message)
 public sealed record PsCredentialInput(string User, string Password);
 
 /// <summary>Esegue UN task su UN host: ping, poi HostWorker.ps1 (che prova piu' metodi in cascata).</summary>
-public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Func<PsCredentialInput?> deployCredentials)
+public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, CredentialGuard credentials, HostAccounts accounts)
 {
     public async Task<TaskOutcome> ExecuteAsync(TaskInfo task, Action<string, string> log, CancellationToken ct)
     {
@@ -26,12 +26,14 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Fu
         // Account da provare in ordine: se uno riceve "accesso negato" si passa al successivo.
         // null = utente Windows che ha avviato l'app. Le credenziali AD della sessione si usano
         // sempre come alternativa, prima o dopo a seconda dell'impostazione.
-        var ad = deployCredentials();
+        // Se su questo PC se ne conosce uno che funziona, si parte da quello.
+        var ad = await credentials.GetAsync(ct);
         if (ad is not null) ad = ad with { User = QualifyUser(ad.User, cfg.Domain) };
+        var adFirst = accounts.Get(task.Host) is { } known ? known == HostAccounts.Ad : cfg.DeployUseAdCredentials;
         var creds = new List<PsCredentialInput?>();
-        if (ad is not null && cfg.DeployUseAdCredentials) creds.Add(ad);
+        if (ad is not null && adFirst) creds.Add(ad);
         creds.Add(null);
-        if (ad is not null && !cfg.DeployUseAdCredentials) creds.Add(ad);
+        if (ad is not null && !adFirst) creds.Add(ad);
         log("INFO", $"Host raggiungibile, avvio {(task.Action == TaskActions.Deploy ? "installazione" : "rimozione")} - account: " +
                     string.Join(" poi ", creds.Select(c => c?.User ?? $"{Environment.UserDomainName}\\{Environment.UserName} (Windows)")));
 
@@ -111,6 +113,9 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Fu
         var r = res.Result;
         var status = r.TryGetProperty("status", out var s) ? s.GetString() : "error";
         var msg = r.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+        if (r.TryGetProperty("account", out var acc) && acc.GetString() is { Length: > 0 } used) accounts.Set(task.Host, used);
+        if (r.TryGetProperty("badPassword", out var bad) && bad.ValueKind == JsonValueKind.True)
+            await credentials.ReportBadPasswordAsync(ct);
         return status switch
         {
             "ok" => TaskOutcome.Ok(msg),

@@ -1,0 +1,74 @@
+<Window x:Class="DuckPrinterManager.Dialogs.HostCheckWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Controllo PC" Width="720" Height="640" MinWidth="560" MinHeight="420" WindowStyle="None" AllowsTransparency="True"
+        Background="Transparent" ResizeMode="CanResize" WindowStartupLocation="CenterOwner"
+        FontFamily="{StaticResource FText}" FontSize="12.5" Icon="/Assets/printer.ico">
+  <shell:WindowChrome.WindowChrome>
+    <shell:WindowChrome CaptionHeight="48" CornerRadius="10" GlassFrameThickness="0" ResizeBorderThickness="6" UseAeroCaptionButtons="False"/>
+  </shell:WindowChrome.WindowChrome>
+  <Border Background="{DynamicResource BgContent}" BorderBrush="{DynamicResource Separator}" BorderThickness="1" CornerRadius="10">
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Background="{DynamicResource BgToolbarGlass}" CornerRadius="9,9,0,0" BorderBrush="{DynamicResource Separator}" BorderThickness="0,0,0,1">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,12,0">
+          <Button Style="{StaticResource TrafficBtn}" Background="{DynamicResource TLClose}" ToolTip="Chiudi" Click="OnClose">
+            <Path Data="M 0,0 L 6,6 M 6,0 L 0,6" Stroke="#5A1416" StrokeThickness="1.2" Stretch="Uniform" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+          </Button>
+          <TextBlock x:Name="TitleText" Style="{StaticResource TxtSub}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Row="1" x:Name="SummaryBox" Style="{StaticResource WellBox}" Margin="14,12,14,0" Padding="14,12">
+        <StackPanel>
+          <TextBlock x:Name="SummaryTitle" Style="{StaticResource TxtBody}" FontWeight="SemiBold" Text="Controllo in corso..."/>
+          <TextBlock x:Name="SummaryText" Style="{StaticResource TxtMuted}" TextWrapping="Wrap" Margin="0,3,0,0"
+                     Text="Nome, rete, account e spooler. Sul PC non viene modificato nulla."/>
+        </StackPanel>
+      </Border>
+
+      <ScrollViewer Grid.Row="2" Margin="14,10,14,0" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+          <Border x:Name="StepsCard" Style="{StaticResource GroupCard}" Visibility="Collapsed">
+            <ItemsControl x:Name="LstSteps" Margin="14,6">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid Margin="0,6">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="190"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <Ellipse Width="8" Height="8" Fill="{Binding Fill}" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,5,0,0"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" Foreground="{DynamicResource Label}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Detail}" Foreground="{DynamicResource LabelSecondary}" TextWrapping="Wrap"/>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+          <StackPanel x:Name="PrintersPanel" Visibility="Collapsed">
+            <TextBlock x:Name="PrintersTitle" Style="{StaticResource GroupHeader}" Margin="14,16,0,6"/>
+            <Border Style="{StaticResource GroupCard}">
+              <ItemsControl x:Name="LstPrinters" Margin="14,6">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Margin="0,6">
+                      <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource LabelSecondary}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Grid Grid.Row="3" Margin="14,10,14,12">
+        <Button x:Name="BtnCopy" Style="{StaticResource QuietBtn}" Content="Copia" Click="OnCopy" HorizontalAlignment="Left" IsEnabled="False"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="BtnAgain" Style="{StaticResource QuietBtn}" Content="Ripeti" Click="OnAgain" Margin="0,0,8,0" IsEnabled="False"/>
+          <Button Style="{StaticResource PrimaryBtn}" Content="Chiudi" Click="OnClose"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

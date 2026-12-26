@@ -6,16 +6,16 @@
 Paste a list of computers, pick a driver, confirm: every PC gets its task, the ones
 that are switched off are retried until they come back. One executable, nothing to install.
 
-[![Latest release](https://img.shields.io/github/v/release/Zaick99/DuckPrinterManager?style=flat-square&label=release&color=f5a524)](https://github.com/Zaick99/DuckPrinterManager/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Zaick99/DuckPrinterManager/total?style=flat-square&label=downloads&color=2ea043)](https://github.com/Zaick99/DuckPrinterManager/releases)
-[![Stars](https://img.shields.io/github/stars/Zaick99/DuckPrinterManager?style=flat-square&label=stars&color=d29922)](https://github.com/Zaick99/DuckPrinterManager/stargazers)
-[![Last commit](https://img.shields.io/github/last-commit/Zaick99/DuckPrinterManager?style=flat-square&color=8957e5)](https://github.com/Zaick99/DuckPrinterManager/commits)
+[![Latest release](https://img.shields.io/github/v/release/Zaick99/DuckPrinter?style=flat-square&label=release&color=f5a524)](https://github.com/Zaick99/DuckPrinter/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Zaick99/DuckPrinter/total?style=flat-square&label=downloads&color=2ea043)](https://github.com/Zaick99/DuckPrinter/releases)
+[![Stars](https://img.shields.io/github/stars/Zaick99/DuckPrinter?style=flat-square&label=stars&color=d29922)](https://github.com/Zaick99/DuckPrinter/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/Zaick99/DuckPrinter?style=flat-square&color=8957e5)](https://github.com/Zaick99/DuckPrinter/commits)
 ![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square)
 ![.NET](https://img.shields.io/badge/.NET-8-512bd4?style=flat-square)
 ![Rust](https://img.shields.io/badge/core-Rust-b7410e?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-57606a?style=flat-square)](LICENSE)
 
-[**Download**](https://github.com/Zaick99/DuckPrinterManager/releases/latest) ·
+[**Download**](https://github.com/Zaick99/DuckPrinter/releases/latest) ·
 [What it does](#what-it-does) ·
 [How it reaches the PCs](#how-it-reaches-the-pcs) ·
 [Configuration](#configuration) ·
@@ -61,10 +61,12 @@ MAC changes the password with it, because for a printer they are the same thing.
 
 | File | What it is |
 |---|---|
-| [`DuckPrinterManager.exe`](https://github.com/Zaick99/DuckPrinterManager/releases/latest) | portable, about 73 MB — the .NET runtime, WPF, the Rust core and the PowerShell scripts in one file. Nothing to install. |
+| [`DuckPrinterManager.exe`](https://github.com/Zaick99/DuckPrinter/releases/latest) | portable, about 73 MB — the .NET runtime, WPF, the Rust core and the PowerShell scripts in one file. Nothing to install. |
 
 Windows 10 or 11, 64-bit. The binary is not signed, so SmartScreen warns on the
 first run — its SHA-256 is in every release.
+
+From 2.1.0 on it updates itself: see [Updates](#updates).
 
 The first time it starts, open **Impostazioni** (Settings): the values it ships with
 are examples (`example.local`, `OU=Printers,...`). See [Configuration](#configuration).
@@ -126,7 +128,11 @@ A live table with counters that double as filters, a completion chart that updat
 real time (5 minutes, 30 minutes, 2 hours), search, and a selection bar. Run now,
 pause and resume — one task or the whole scheduler — edit, stop, delete; clear the
 completed, the expired, the failed, the **duplicates**. Double-click a task for its own
-log window, updating while it runs.
+log window, updating while it runs. **Esporta** saves the list as a CSV for Excel.
+
+**Controlla PC** answers "why not on this one?": name, ping, ports, which account gets in
+and how, spooler, disk space, pending reboot, printers already installed — and one
+sentence with what to do. It changes nothing on the PC.
 
 ### MAC Auth
 
@@ -158,10 +164,10 @@ filters, copy, and the log file on disk with 5 MB rotation.
 ### Settings — **Impostazioni**
 
 **Active Directory** (domain, OU, the domain controller to write to), **Nuove utenze**
-(name pattern, temporary password stored with DPAPI, groups), **Deploy** (accounts,
+(name pattern, temporary password — random unless you set one, stored with DPAPI — and groups), **Deploy** (accounts,
 driver cache, set_prt folders, working folder on the PCs), **Procedura** (the wizard's
 starting values), **Task e sistema** (parallel tasks, retry interval, back-off, expiry,
-timeouts, theme, glass, ducks, PowerShell path).
+timeouts, theme, glass, ducks, PowerShell path, updates, start with Windows).
 
 ### The look
 
@@ -209,6 +215,11 @@ longer break on long paths or read-only files. The folder is removed when the op
 ends, successful or not; folders left by interrupted attempts are cleared after a day,
 and only the ones the app created.
 
+The account that worked on a PC is remembered and tried first the next time. If the
+domain rejects the password of the account you signed in with — changed, expired,
+locked — a single check on the domain controller decides, and the tasks stop using it
+until you sign in again: the queue never locks an account by insisting.
+
 When every account gets *access denied*, the task says so in plain words — the account
 must be a local administrator of the PC — and as soon as you sign in to AD those tasks
 are retried at once.
@@ -243,6 +254,23 @@ Set the real ones in **Impostazioni** on first start. They are saved in
 
 ---
 
+## Updates
+
+At start and every 12 hours the application asks GitHub for the latest release (one
+request to `api.github.com`; nothing about you or your PCs is sent). When there is a new
+one, **Aggiorna alla x.y.z** appears next to the version number.
+
+The download is accepted only if its SHA-256 matches the one published with the release.
+Then the running executable is renamed, the new one takes its place, and the application
+restarts; if anything fails, the previous one goes back. The queue and the settings are
+kept; the AD sign-in is not, because the password is never written to disk.
+
+**Impostazioni → Task e sistema → Aggiornamenti e avvio** turns the check off, or lets
+the new version download on its own and install when you close the application. The
+executable must be in a folder you can write to.
+
+---
+
 ## Where the data lives
 
 Everything in one folder, like every Duck application:
@@ -251,10 +279,12 @@ Everything in one folder, like every Duck application:
 %APPDATA%\duck\DuckPrinter\
   duck_config.json            settings (passwords protected with DPAPI)
   duck_tasks.json  (+ .bak)   the task queue, written atomically
+  duck_hosts.json             which kind of account worked on each PC
   duck_printer_manager.log    log, rotated at 5 MB
   _driver_cache\              copies of the drivers used by queued tasks
   ps\                         the PowerShell scripts, extracted at start
-  tmp\                        the driver zip of a task, deleted when the attempt ends
+  tmp\                        the driver zip of a task, deleted when the attempt ends;
+                              an update while it downloads
   theme                       light / dark / system
 ```
 
@@ -314,10 +344,10 @@ authorised to**.
 
 <div align="center">
 
-<a href="https://star-history.com/#Zaick99/DuckPrinterManager&Date">
+<a href="https://star-history.com/#Zaick99/DuckPrinter&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Zaick99/DuckPrinterManager&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=Zaick99/DuckPrinterManager&type=Date" alt="Star history of Zaick99/DuckPrinterManager" width="640">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Zaick99/DuckPrinter&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=Zaick99/DuckPrinter&type=Date" alt="Star history of Zaick99/DuckPrinter" width="640">
   </picture>
 </a>
 

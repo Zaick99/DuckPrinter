@@ -1,7 +1,7 @@
 # =====================================================================================
 #  Operazioni Active Directory per la pagina MAC AUTH (eseguito sul PC dell'operatore).
 #  Richiede il modulo ActiveDirectory (RSAT). Azioni:
-#    login | search | probe | names | update | delete | create | dcs | groups
+#    login | verify | search | probe | names | update | delete | create | dcs | groups
 #  Esito: ##RESULT|{...}  oppure  ##RESULT|{ "error": "..." }
 # =====================================================================================
 . (Join-Path $PSScriptRoot 'Common.ps1')
@@ -47,6 +47,14 @@ function New-DuckDirectoryEntry([string]$DistinguishedName) {
         return New-Object System.DirectoryServices.DirectoryEntry($path, $Script:Cred.UserName, $Script:Cred.GetNetworkCredential().Password, $auth)
     }
     return New-Object System.DirectoryServices.DirectoryEntry($path)
+}
+
+function New-DuckTempPassword {
+    # 24 caratteri da un generatore crittografico; il suffisso garantisce le 4 classi richieste dai criteri
+    $bytes = New-Object byte[] 15
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [Convert]::ToBase64String($bytes) + 'aZ7!'
 }
 
 # ---------------------------------------------------------------- prova automatica di login
@@ -223,6 +231,13 @@ try {
     $Script:AdParams = @{}
     if ($Script:Cred) { $Script:AdParams['Credential'] = $Script:Cred }
     if ($Script:Server) { $Script:AdParams['Server'] = $Script:Server }
+
+    if ([string]$in.Action -eq 'verify') {
+        # un solo bind, senza modulo AD: l'esito viene dal codice Win32, non dal testo dell'errore
+        $user = [string]$in.Cred.User
+        Write-DuckResult (Test-DuckMacLogin $user $user ([string]$in.Cred.Password))
+        return
+    }
 
     try { Import-Module ActiveDirectory -ErrorAction Stop -Verbose:$false }
     catch { throw "Modulo ActiveDirectory non disponibile. Installare RSAT: Add-WindowsCapability -Online -Name Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0" }
@@ -413,10 +428,13 @@ try {
             if ($ex) { Write-DuckResult @{ Ok = $false; Reason = 'MacExists'; Name = [string]$ex.Name; Mac = $mac }; break }
 
             $upn = "$mac@$($Script:Domain)"
+            # senza password temporanea configurata se ne usa una casuale, diversa per ogni utenza
+            $temp = [string]$in.TempPassword
+            if (-not $temp) { $temp = New-DuckTempPassword }
             $p = @{
                 Name = $name; DisplayName = $name; GivenName = $name; SamAccountName = $mac; UserPrincipalName = $upn
                 Description = [string]$in.Desc; Path = $ou; Enabled = $true; PasswordNeverExpires = $true; CannotChangePassword = $true
-                AccountPassword = (ConvertTo-SecureString ([string]$in.TempPassword) -AsPlainText -Force)
+                AccountPassword = (ConvertTo-SecureString $temp -AsPlainText -Force)
             } + $Script:AdParams
             New-ADUser @p
             Write-DuckLog 'INFO' "Creato $name ($mac) in $ou"

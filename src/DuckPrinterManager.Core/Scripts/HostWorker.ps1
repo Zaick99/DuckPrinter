@@ -12,12 +12,19 @@
 # =====================================================================================
 . (Join-Path $PSScriptRoot 'Common.ps1')
 
-$result = @{ status = 'error'; message = ''; transport = '' }
+# account: quello con cui il payload e' partito ('ad' | 'windows'), ricordato per il prossimo task
+$result = @{ status = 'error'; message = ''; transport = ''; account = ''; badPassword = $false }
 
 # "Accesso negato" in tutte le lingue/forme con cui arriva da WinRM, SMB e DCOM
 $DeniedPattern = 'Accesso negato|Access is denied|Access denied|0x80070005|E_ACCESSDENIED|Errore di accesso|Logon failure|nome utente o la password|user name or password|unknown user name|non e'' stato possibile autenticare|account.*(disabilitato|disabled|bloccato|locked)'
 
 function Test-Denied([string]$m) { return ($m -match $DeniedPattern) }
+
+# Password errata o account bloccato: insistere con gli altri trasporti brucerebbe altri tentativi e
+# puo' bloccare l'account. Escluso il messaggio Kerberos di WinRM, che cita "nome utente o password"
+# solo come una delle cause possibili anche quando il PC non e' nel dominio.
+$BadPasswordPattern = 'Logon failure|nome utente o la password|nome utente o password|user name or password|unknown user name|password di rete|network password|0x8007052E|account.*(bloccato|locked)'
+function Test-BadPassword([string]$m) { return ($m -match $BadPasswordPattern -and $m -notmatch 'possibili cause|cause possibili|possible causes') }
 
 try {
     $in   = Read-DuckInput
@@ -76,7 +83,7 @@ try {
         $jobId   = [guid]::NewGuid().ToString('N').Substring(0, 8)
         $jobDir  = "$root\$jobId"                           # percorso visto dal PC remoto
         Write-DuckLog 'DEBUG' "Cartella temporanea sul PC: $jobDir (task $($in.TaskId))"
-        $att = @{ ok = $false; final = $null; transport = ''; errors = @(); ran = $false; denied = $false; who = $who }
+        $att = @{ ok = $false; final = $null; transport = ''; errors = @(); ran = $false; denied = $false; badPassword = $false; who = $who }
         $drive = $null; $session = $null; $smbRoot = $null; $smbError = ''
         $script:jobCreated = $false   # la cartella sul PC esiste solo se SMB o WinRM sono arrivati a crearla
 
@@ -101,7 +108,9 @@ try {
                 $smbRoot = $null
                 $smbError = (Get-DuckInnerError $_).Message
                 if (Test-Denied $smbError) { $att.denied = $true }
-                Write-DuckLog 'WARN' "SMB non disponibile ($smbError): provo solo WinRM"
+                if ($cred -and (Test-BadPassword $smbError)) { $att.badPassword = $true; $att.errors += "SMB: $smbError" }
+                if ($att.badPassword) { Write-DuckLog 'WARN' "Password rifiutata per ${who}: non insisto con gli altri metodi ($smbError)" }
+                else { Write-DuckLog 'WARN' "SMB non disponibile ($smbError): provo solo WinRM" }
             }
 
             function New-RemoteConfigJson {
@@ -184,6 +193,7 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
 
             # ------------------------------------------------------------ cascata dei trasporti
             foreach ($t in @('WinRM', 'WMI/DCOM')) {
+                if ($att.badPassword) { break }
                 try {
                     Write-DuckLog 'INFO' "Esecuzione remota via $t"
                     if ($t -eq 'WinRM') { $r = Invoke-ViaWinRM } else { $r = Invoke-ViaWmi }
@@ -199,6 +209,7 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
                     $att.errors += "${t}: $msg"
                     Write-DuckLog 'WARN' "$t non disponibile: $msg"
                     if (Test-Denied $msg) { $att.denied = $true }
+                    if ($cred -and (Test-BadPassword $msg)) { $att.badPassword = $true }
                 }
             }
         } finally {
@@ -226,6 +237,8 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
     foreach ($c in $credList) {
         $a = Invoke-Attempt $c
         $attempts += $a
+        if ($a.badPassword) { $result.badPassword = $true }
+        if ($a.ran) { $result.account = $(if ($c) { 'ad' } else { 'windows' }) }
         if ($a.ok -or $a.ran -or -not $a.denied) { break }
         Write-DuckLog 'WARN' "Accesso negato a $h per $($a.who)"
     }
@@ -238,7 +251,9 @@ Move-Item '$jobDir\result.tmp' '$jobDir\result.json' -Force
     } elseif (-not $last.ran -and $last.denied) {
         # solo "accesso negato": il problema sono i permessi, non la rete
         $whoList = ($attempts | ForEach-Object { $_.who }) -join ', '
-        $hint = if ($in.LoggedIn) {
+        $hint = if ($result.badPassword) {
+            "la password dell'account AD e' stata rifiutata: se altrove funziona, il PC potrebbe non essere piu' collegato al dominio; altrimenti rifai l'accesso con la password attuale."
+        } elseif ($in.LoggedIn) {
             "l'account deve essere amministratore locale del PC (gruppo Administrators, anche tramite un gruppo di dominio)."
         } else {
             "l'account deve essere amministratore locale del PC. Accedi con un account amministrativo (riquadro Accedi in alto a sinistra): il task lo usera' al prossimo tentativo."

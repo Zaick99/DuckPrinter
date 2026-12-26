@@ -2,6 +2,44 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.0] - 2026-12-26
+
+### Added
+
+- **The application updates itself.** At start and every 12 hours it asks GitHub for the
+  latest release; when there is one, **Aggiorna alla x.y.z** appears next to the version
+  number: download, SHA-256 check, swap, restart. The queue and the settings stay as they
+  were. If the executable cannot be replaced, the current one stays in place. In
+  **Impostazioni › Task e sistema › Aggiornamenti e avvio** the check can be turned off, or
+  the new version can be downloaded on its own and installed when you close the application.
+- **Controlla PC**: from a task, or from its log window, see why a PC does not work — name,
+  ping, ports, which account gets in and how, spooler, disk space, pending reboot, and the
+  printers already installed — with one sentence saying what to do. Nothing is changed on
+  the PC.
+- **The AD account is protected from lockout.** If its password is changed or rejected while
+  the queue runs, one check against the domain controller decides, with the other tasks
+  waiting: the tasks stop using it and the application asks you to sign in again, instead of
+  trying the wrong password on every PC.
+- **The account that worked on a PC is remembered** and tried first the next time. Only the
+  kind of account is saved, never names or passwords.
+- **Esporta**: the selected tasks, or those the filter shows, as a CSV for Excel.
+- **Start with Windows**, minimised, for the current user.
+- **Progress on the taskbar icon**, and a notice when the queue is finished.
+
+### Changed
+
+- **The temporary password for new accounts is random, and different for each one**, unless
+  you set your own. Until 2.0.3 the default was a fixed password written in the source code;
+  if you never changed it, it is replaced automatically. It is only used for the moment
+  between creating the account and setting the MAC as its password.
+
+### Fixed
+
+- **Closing the application took about 8 seconds and skipped the last save of the queue**: the
+  shutdown was waiting for itself.
+- **Some log lines were written twice** to the log file.
+- **A rejected password is reported as such**, no longer as a missing administrator right.
+
 ## [2.0.3] - 2026-11-13
 
 ### Fixed

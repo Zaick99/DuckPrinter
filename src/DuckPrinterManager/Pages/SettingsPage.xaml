@@ -140,7 +140,7 @@
               <PasswordBox x:Name="TxtTempPwd" Style="{StaticResource PwdField}" Width="220" HorizontalAlignment="Right"/>
             </Grid>
           </Border>
-          <TextBlock Text="Serve solo a superare i criteri di complessita' alla creazione: subito dopo la password diventa il MAC. Salvata cifrata (DPAPI)." Style="{StaticResource GroupFooter}"/>
+          <TextBlock Text="Serve solo a superare i criteri di complessita' alla creazione: subito dopo la password diventa il MAC. Lasciala vuota per averne una casuale, diversa per ogni utenza." Style="{StaticResource GroupFooter}"/>
         </StackPanel>
 
         <Grid Grid.Column="2">
@@ -309,7 +309,9 @@
       </Grid>
 
       <!-- ================= TASK E SISTEMA ================= -->
-      <Grid x:Name="PanelSys" Visibility="Collapsed">
+      <!-- la sezione piu' lunga: con la finestra alla minima altezza deve poter scorrere -->
+      <ScrollViewer x:Name="PanelSys" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="20"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <StackPanel>
           <TextBlock Text="SCHEDULER" Style="{StaticResource GroupHeader}"/>
@@ -389,9 +391,31 @@
               <TextBlock x:Name="TxtSysInfo" Style="{StaticResource RowHint}" Margin="0,8,0,0"/>
             </StackPanel>
           </Border>
+
+          <TextBlock Text="AGGIORNAMENTI E AVVIO" Style="{StaticResource GroupHeader}" Margin="14,18,0,6"/>
+          <Border Style="{StaticResource GroupCard}">
+            <StackPanel>
+              <Grid Style="{StaticResource FormRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                  <TextBlock x:Name="TxtVersion" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="TxtUpdateInfo" Style="{StaticResource RowHint}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                </StackPanel>
+                <Button x:Name="BtnUpdates" Grid.Column="1" Style="{StaticResource GhostBtn}" VerticalAlignment="Center" Click="OnUpdates"/>
+              </Grid>
+              <Rectangle Style="{StaticResource RowSep}"/>
+              <Grid Style="{StaticResource FormRow}"><CheckBox x:Name="ChkUpdateCheck" Style="{StaticResource Switch}" Content="Cerca da solo le nuove versioni su GitHub" VerticalAlignment="Center"/></Grid>
+              <Rectangle Style="{StaticResource RowSep}"/>
+              <Grid Style="{StaticResource FormRow}"><CheckBox x:Name="ChkUpdateOnExit" Style="{StaticResource Switch}" Content="Scaricale e installale alla chiusura dell'app" VerticalAlignment="Center"
+                    IsEnabled="{Binding IsChecked, ElementName=ChkUpdateCheck}"/></Grid>
+              <Rectangle Style="{StaticResource RowSep}"/>
+              <Grid Style="{StaticResource FormRow}"><CheckBox x:Name="ChkWindowsStart" Style="{StaticResource Switch}" Content="Avvia con Windows, ridotta a icona" VerticalAlignment="Center"/></Grid>
+            </StackPanel>
+          </Border>
           <Button Style="{StaticResource GhostBtn}" Content="Apri la cartella dei dati" HorizontalAlignment="Left" Margin="8,8,0,0" Click="OnOpenData"/>
         </StackPanel>
       </Grid>
+      </ScrollViewer>
     </Grid>
 
     <Grid Grid.Row="3" Margin="0,14,0,0">

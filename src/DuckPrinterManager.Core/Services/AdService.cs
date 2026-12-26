@@ -72,6 +72,26 @@ public sealed class AdService(PowerShellRunner ps, DuckCore core, Func<AppConfig
         return s;
     }
 
+    /// <summary>Un solo tentativo di accesso sul domain controller, per sapere se la password e' ancora buona.</summary>
+    public async Task<CredentialState> VerifyAsync(PsCredentialInput cred)
+    {
+        try
+        {
+            var r = await RunAsync("verify", new { }, cred, 45);
+            return r.GetProperty("Status").GetString() switch
+            {
+                "ok" => CredentialState.Valid,
+                "bad_password" or "disabled" or "locked" or "expired" or "pwd_expired" or "must_change" => CredentialState.Rejected,
+                _ => CredentialState.Unknown,
+            };
+        }
+        catch (Exception ex)
+        {
+            core.Log("WARN", "AD: verifica della password non riuscita, si prosegue: " + ex.Message);
+            return CredentialState.Unknown;
+        }
+    }
+
     public void Logout()
     {
         core.DropSecret(SecretName);

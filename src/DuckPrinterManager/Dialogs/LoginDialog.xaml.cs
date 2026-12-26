@@ -94,7 +94,7 @@ public partial class LoginDialog : Window
             Fx.Carousel(BusyPanel, FormPanel, forward: false);
             ShowError(ex.Message);
             Fx.Shake(Root);
-            Dispatcher.BeginInvoke(() => { TxtPwd.Focus(); TxtPwd.SelectAll(); }, DispatcherPriority.Input);
+            _ = Dispatcher.BeginInvoke(() => { TxtPwd.Focus(); TxtPwd.SelectAll(); }, DispatcherPriority.Input);
         }
     }
 

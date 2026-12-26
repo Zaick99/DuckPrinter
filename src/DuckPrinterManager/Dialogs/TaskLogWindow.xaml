@@ -67,6 +67,7 @@
           <Button Style="{StaticResource QuietBtn}" Content="Salva..." Click="OnSave"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button Style="{StaticResource QuietBtn}" Content="Controlla PC" Click="OnHostCheck" Margin="0,0,8,0" ToolTip="Rete, account, spooler e stampanti del PC, senza modificare nulla"/>
           <Button x:Name="BtnCheck" Style="{StaticResource QuietBtn}" Content="Verifica ora" Click="OnCheckNow" Margin="0,0,8,0"/>
           <Button Style="{StaticResource PrimaryBtn}" Content="Chiudi" Click="OnClose"/>
         </StackPanel>

@@ -47,6 +47,9 @@
         <TextBlock x:Name="TxtSub" Style="{StaticResource PageSub}"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Button Style="{StaticResource QuietBtn}" Margin="0,0,8,0" Click="OnExport" ToolTip="Salva in CSV i task selezionati oppure quelli visibili con il filtro attuale">
+          <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74E;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Esporta" Margin="6,0,0,0"/></StackPanel>
+        </Button>
         <Button x:Name="BtnCheckAll" Style="{StaticResource QuietBtn}" Margin="0,0,16,0" Click="OnCheckAll" ToolTip="Ricontrolla subito tutti i PC in attesa">
           <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Verifica tutti ora" Margin="6,0,0,0"/></StackPanel>
         </Button>
@@ -247,6 +250,7 @@
             <Button Style="{StaticResource Toolbtn}" Click="OnResumeSelected" ToolTip="Riprendi"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Riprendi" Margin="5,0,0,0"/></StackPanel></Button>
             <Button Style="{StaticResource Toolbtn}" Click="OnEdit" ToolTip="Modifica"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Modifica" Margin="5,0,0,0"/></StackPanel></Button>
             <Button Style="{StaticResource Toolbtn}" Click="OnShowLog" ToolTip="Log"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F9;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Log" Margin="5,0,0,0"/></StackPanel></Button>
+            <Button Style="{StaticResource Toolbtn}" Click="OnHostCheck" ToolTip="Rete, account, spooler e stampanti del PC, senza modificare nulla"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Controlla PC" Margin="5,0,0,0"/></StackPanel></Button>
             <Button Style="{StaticResource Toolbtn}" Click="OnCancelRun" ToolTip="Interrompi l'esecuzione"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" FontSize="12"/><TextBlock Text="Interrompi" Margin="5,0,0,0"/></StackPanel></Button>
             <Rectangle Width="1" Height="20" Fill="{DynamicResource Separator}" Margin="8,0"/>
             <Button Style="{StaticResource Toolbtn}" Click="OnDeleteSelected" ToolTip="Elimina"><StackPanel Orientation="Horizontal"><TextBlock Text="&#xE74D;" Style="{StaticResource Icon}" FontSize="12" Foreground="{DynamicResource Red}"/><TextBlock Text="Elimina" Margin="5,0,0,0" Foreground="{DynamicResource Red}"/></StackPanel></Button>

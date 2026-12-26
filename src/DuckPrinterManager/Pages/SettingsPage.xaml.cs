@@ -21,6 +21,8 @@ public partial class SettingsPage : UserControl, IPage
         InitializeComponent();
         CmbDefault.ItemsSource = DefaultModes.All.Select(m => new { m.Key, m.Label }).ToList();
         AppHost.RepartiChanged += UpdateRepartiInfo;
+        Updater.Changed += UpdateVersionInfo;
+        UpdateVersionInfo();
         Load(AppHost.Config);
     }
 
@@ -77,6 +79,9 @@ public partial class SettingsPage : UserControl, IPage
         ChkTcp.IsChecked = c.PingTcpFallback;
         ChkAutoStart.IsChecked = c.SchedulerAutoStart;
 
+        ChkUpdateCheck.IsChecked = c.UpdateCheck;
+        ChkUpdateOnExit.IsChecked = c.UpdateOnExit;
+        ChkWindowsStart.IsChecked = Autostart.Enabled;
         ChkDucks.IsChecked = c.DucksAnimate;
         ChkTranslucent.IsChecked = c.WindowTranslucent;
         TxtPs.Text = c.PowerShellPath;
@@ -103,7 +108,7 @@ public partial class SettingsPage : UserControl, IPage
         if (!Naming.IsValidPattern(TxtPattern.Text)) errors.Add("Lo schema del nome deve contenere una volta {INCREMENTAL} (es. PR{INCREMENTAL})");
         else c.NamePattern = TxtPattern.Text.Trim();
         c.IncrementalDigits = Int(TxtDigits, c.IncrementalDigits);
-        if (TxtTempPwd.Password.Length > 0) c.DefaultPassword = TxtTempPwd.Password;
+        c.DefaultPassword = TxtTempPwd.Password; // vuota = casuale per ogni utenza
         c.ADGroups = LstGroups.Items.Cast<string>().ToList();
         c.RepartiFile = TxtReparti.Text.Trim();
         c.StrictReparti = ChkStrict.IsChecked == true;
@@ -136,6 +141,8 @@ public partial class SettingsPage : UserControl, IPage
         c.PingTcpFallback = ChkTcp.IsChecked == true;
         c.SchedulerAutoStart = ChkAutoStart.IsChecked == true;
 
+        c.UpdateCheck = ChkUpdateCheck.IsChecked == true;
+        c.UpdateOnExit = c.UpdateCheck && ChkUpdateOnExit.IsChecked == true;
         c.DucksAnimate = ChkDucks.IsChecked == true;
         c.WindowTranslucent = ChkTranslucent.IsChecked == true;
         c.PowerShellPath = TxtPs.Text.Trim();
@@ -146,6 +153,7 @@ public partial class SettingsPage : UserControl, IPage
         try
         {
             AppHost.SaveConfig(c);
+            Autostart.Set(ChkWindowsStart.IsChecked == true);
             AppHost.Ad.SelectedDc = dc;
             Load(AppHost.Config); // mostra i valori riportati nei limiti
             OnShown();
@@ -301,6 +309,28 @@ public partial class SettingsPage : UserControl, IPage
             .Select(t => t.GetPayload().DriverDir);
         var n = DriverCache.Prune(AppPaths.DriverCache, inUse);
         DuckDialog.Info(Owner, "Cache driver", $"Eliminate {n} copie di driver non piu' usate da task attivi.");
+    }
+
+    private void UpdateVersionInfo()
+    {
+        TxtVersion.Text = $"Duck Printer {Updater.Current.ToString(3)}";
+        TxtUpdateInfo.Text = Updater.LastResult;
+        TxtUpdateInfo.Visibility = Updater.LastResult.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BtnUpdates.IsEnabled = Updater.Phase is not (UpdatePhase.Checking or UpdatePhase.Downloading);
+        BtnUpdates.Content = Updater.Phase switch
+        {
+            UpdatePhase.Checking => "Controllo...",
+            UpdatePhase.Downloading => $"Scarico... {Updater.Progress:P0}",
+            UpdatePhase.Available => $"Aggiorna alla {Updater.Info?.Version}",
+            UpdatePhase.Ready => "Riavvia e installa",
+            _ => "Controlla ora",
+        };
+    }
+
+    private async void OnUpdates(object sender, RoutedEventArgs e)
+    {
+        if (Updater.Phase == UpdatePhase.Idle) await Updater.CheckAsync(manual: true);
+        else await Updater.InstallAsync();
     }
 
     private void OnOpenData(object sender, RoutedEventArgs e) =>
