@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="130" height="28" viewBox="0 0 130 28" role="img" aria-label="Changelog">
+<path fill="#1C1C20" d="M0 0h98v28H0z"/><path fill="#F4EFE4" d="M98 0h32v28H98z"/>
+<text x="49" y="17.5" fill="#fff" font-family="Verdana,DejaVu Sans,Geneva,sans-serif" font-size="10" text-anchor="middle" textLength="74">CHANGELOG</text>
+<path transform="translate(107 7)" fill="none" stroke="#1C1C20" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" d="M1.5 2.5h.01M5 2.5h7.5M1.5 7h.01M5 7h7.5M1.5 11.5h.01M5 11.5h7.5"/>
+</svg>

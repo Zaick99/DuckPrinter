@@ -5,22 +5,23 @@
 # DuckPrinter: printers on hundreds of Windows PCs
 
 **A free, open source tool that installs, shares and removes printers on remote Windows PCs.**<br>
-Paste a list of computers, pick a driver, confirm. It also looks after the printers' MAC accounts in Active Directory.
+Paste a list, pick a driver, confirm. The printers' MAC accounts in Active Directory, too.
 
-[![Latest release](https://img.shields.io/github/v/release/Zaick99/DuckPrinter?style=for-the-badge&label=release&color=FFA800&labelColor=1C1C20)](https://github.com/Zaick99/DuckPrinter/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Zaick99/DuckPrinter/total?style=for-the-badge&label=downloads&color=F4EFE4&labelColor=1C1C20)](https://github.com/Zaick99/DuckPrinter/releases)
-[![License](https://img.shields.io/badge/license-MIT-D3242C?style=for-the-badge&labelColor=1C1C20)](LICENSE)
+<a href="https://github.com/Zaick99/DuckPrinter/releases/latest"><img src="assets/readme/badge-release.svg" height="28" alt="Release 2.2.0"></a>
+<a href="LICENSE"><img src="assets/readme/badge-license.svg" height="28" alt="MIT license"></a>
 
-[**Download**](#download) · [Guide](docs/guide.md) · [Changelog](CHANGELOG.md)
+<a href="#download"><img src="assets/readme/badge-download.svg" height="28" alt="Download"></a>
+<a href="docs/guide.md"><img src="assets/readme/badge-guide.svg" height="28" alt="Guide"></a>
+<a href="CHANGELOG.md"><img src="assets/readme/badge-changelog.svg" height="28" alt="Changelog"></a>
 
 <br>
 
-<img src="assets/readme/card-list.svg" width="420" alt="Paste a list, press go: hundreds of PCs straight from Excel, one driver, one confirmation">
-<img src="assets/readme/card-wait.svg" width="420" alt="PC off? It waits: tried again every 10 minutes, until it comes back">
-<img src="assets/readme/card-share.svg" width="420" alt="Shared printers: one PC has it, the others print on it, and sharing is switched on for you">
-<img src="assets/readme/card-path.svg" width="420" alt="Always a second way: WinRM or WMI, one account or the next">
-<img src="assets/readme/card-mac.svg" width="420" alt="MAC accounts, sorted: find, create and fix the 802.1X accounts of your printers in Active Directory">
-<img src="assets/readme/card-one.svg" width="420" alt="One file, always fresh: it updates itself from GitHub, and goes back if the new version will not start">
+<img src="assets/readme/card-list.svg" width="49%" alt="Paste a list, press go: hundreds of PCs straight from Excel, one driver, one confirmation">
+<img src="assets/readme/card-wait.svg" width="49%" alt="PC off? It waits: tried again every 10 minutes, until it comes back">
+<img src="assets/readme/card-share.svg" width="49%" alt="Shared printers: one PC has it, the others print on it, and sharing is switched on for you">
+<img src="assets/readme/card-path.svg" width="49%" alt="Always a second way: WinRM or WMI, one account or the next">
+<img src="assets/readme/card-mac.svg" width="49%" alt="MAC accounts, sorted: find, create and fix the 802.1X accounts of your printers in Active Directory">
+<img src="assets/readme/card-one.svg" width="49%" alt="One file, always fresh: it updates itself from GitHub, and goes back if the new version will not start">
 
 <img src="assets/readme/pond.svg" width="100%" alt="">
 
@@ -32,8 +33,8 @@ Paste a list of computers, pick a driver, confirm. It also looks after the print
 
 <br>
 
-<img src="assets/readme/share.png" width="410" alt="Sharing a printer: the printers of PC0001, one chosen, with HP as the name of the share">
-<img src="assets/readme/mac-auth.png" width="410" alt="MAC Auth: the Active Directory account of a printer, with its sign-in test passed">
+<img src="assets/readme/share.png" width="49%" alt="Sharing a printer: the printers of PC0001, one chosen, with HP as the name of the share">
+<img src="assets/readme/mac-auth.png" width="49%" alt="MAC Auth: the Active Directory account of a printer, with its sign-in test passed">
 
 <sub><b>Stampante condivisa</b>: pick it, name it, share it. &nbsp;·&nbsp; <b>MAC Auth</b>: the whole account on one card.</sub>
 
