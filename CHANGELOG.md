@@ -2,6 +2,28 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2.0] - 2026-12-27
+
+### Added
+
+- **Shared printers.** A third choice in the wizard, **Stampante condivisa**: name the
+  PC the printer is attached to, read its printers, pick one. If it is not shared yet,
+  **Condividi e continua** turns sharing on; then the wizard goes on as usual with
+  computers, driver, name and default printer.
+- **Simple share names**: the application suggests the brand (`HP`, `Canon`, `Kyocera`),
+  with a number only when that name is already taken on the PC (`HP2`). You can change
+  it. A printer that is already shared keeps its name.
+- **Suffisso**: a field of its own for the text added after the printer's name, such as
+  `(PR0042)`, for network and shared printers alike. `{PC}` stands for the PC that
+  shares the printer.
+- **Shared printers can be removed** by path (`\\PC0001\HP`), or by PC name to remove
+  every printer that PC shares.
+
+### Changed
+
+- **Togli TUTTE le stampanti di rete** also removes printers connected to a share
+  through a local port. Until 2.1.0 they were left in place.
+
 ## [2.1.0] - 2026-12-26
 
 ### Added

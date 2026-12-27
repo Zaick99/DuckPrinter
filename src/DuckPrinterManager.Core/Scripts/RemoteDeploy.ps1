@@ -248,6 +248,25 @@ function Get-DuckSetupError([int]$Code) {
     }
 }
 
+# ---------------------------------------------------------------- porta verso una stampante condivisa
+# Porta locale "\\PC\condivisione": il lavoro si prepara qui con il driver scelto e arriva gia' pronto al PC
+# che condivide. Vale per tutti gli utenti del PC, accetta qualsiasi nome e non prende il driver dall'altro PC.
+function Test-DuckPort([string]$Name) { return @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $Name }).Count -gt 0 }
+
+function Add-DuckSharePort([string]$Name) {
+    try { Add-PrinterPort -Name $Name } catch { L "Porta: Add-PrinterPort fallito - $($_.Exception.Message)" }
+    if (Test-DuckPort $Name) { return 'porta locale' }
+    # aggiungendola Windows puo' provare ad aprire la condivisione, e da una sessione remota l'account non passa
+    # a un terzo PC: la si scrive dove lo spooler legge le porte locali all'avvio
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Ports' -Name $Name -Value '' -PropertyType String -Force | Out-Null
+    $dep = @(Get-Service -Name Spooler -DependentServices -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })
+    Restart-Service -Name Spooler -Force
+    foreach ($d in $dep) { try { Start-Service -Name $d.Name } catch { } }
+    L 'Porta scritta nel registro, spooler riavviato'
+    for ($i = 0; $i -lt 10 -and -not (Test-DuckPort $Name); $i++) { Start-Sleep -Seconds 1 }
+    return 'porta locale (registro)'
+}
+
 if ($CfgJson -eq '__LOADONLY__') { return }
 
 # =====================================================================================
@@ -346,8 +365,14 @@ try {
         $res.message = "Driver installato ($($res.driverMethod))"
     } else {
         # --- 2. PORTA
-        $port = Get-PrinterPort -Name $pa -ErrorAction SilentlyContinue
-        if ($port) { $res.portMethod = 'gia presente' }
+        $isShare = Test-DuckShare $pa
+        if (Test-DuckPort $pa) { $res.portMethod = 'gia presente' }
+        elseif ($isShare) {
+            if (($pa.Substring(2) -split '\\')[0].Split('.')[0] -eq $env:COMPUTERNAME) { throw "Questo e' il PC che condivide $pa`: la stampante c'e' gia'" }
+            $res.portMethod = Add-DuckSharePort $pa
+            if (-not (Test-DuckPort $pa)) { throw "Impossibile creare la porta $pa" }
+            L "Porta $pa creata ($($res.portMethod))"
+        }
         else {
             try { Add-PrinterPort -Name $pa -PrinterHostAddress $pa; $res.portMethod = 'Add-PrinterPort' }
             catch {

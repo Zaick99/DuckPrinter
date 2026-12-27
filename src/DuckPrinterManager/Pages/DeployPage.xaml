@@ -7,8 +7,8 @@
     <!-- scelta a card grande con illustrazione (passo 1) -->
     <Style x:Key="ChoiceCard" TargetType="RadioButton">
       <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Width" Value="300"/>
-      <Setter Property="Margin" Value="12"/>
+      <Setter Property="Width" Value="264"/>
+      <Setter Property="Margin" Value="8"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
@@ -138,6 +138,13 @@
                 <TextBlock Text="Driver dall'INF, porta, coda e stampante predefinita (set_prt o Windows)." Style="{StaticResource StepText}" TextAlignment="Center"/>
               </StackPanel>
             </RadioButton>
+            <RadioButton x:Name="ChoiceShare" Style="{StaticResource ChoiceCard}" GroupName="action" Checked="OnActionChanged">
+              <StackPanel>
+                <Image Source="/Assets/art/share.png" Width="130" Height="130" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Text="Stampante condivisa" Style="{StaticResource TxtSub}" FontSize="15" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+                <TextBlock Text="Condivide la stampante di un PC, se non lo e' gia', e la installa sugli altri." Style="{StaticResource StepText}" TextAlignment="Center"/>
+              </StackPanel>
+            </RadioButton>
             <RadioButton x:Name="ChoiceRemove" Style="{StaticResource ChoiceCard}" GroupName="action" Checked="OnActionChanged">
               <StackPanel>
                 <Image Source="/Assets/art/remove.png" Width="130" Height="130" RenderOptions.BitmapScalingMode="HighQuality"/>
@@ -147,6 +154,63 @@
             </RadioButton>
           </StackPanel>
         </StackPanel>
+      </Grid>
+
+      <!-- 2 (solo condivisa). PC che condivide e stampante -->
+      <Grid x:Name="PanelShare" Visibility="Collapsed">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel Style="{StaticResource Aside}">
+          <Image Source="/Assets/art/share.png" Style="{StaticResource AsideImage}"/>
+          <TextBlock Text="Quale stampante condividiamo?" Style="{StaticResource StepTitle}"/>
+          <TextBlock Style="{StaticResource StepText}" Text="Indica il PC a cui e' collegata e scegli la stampante. Se non e' ancora condivisa, la condivisione viene attivata andando avanti."/>
+          <TextBlock Style="{StaticResource StepText}" Margin="0,10,0,0" Text="Gli altri PC potranno stampare solo quando questo e' acceso."/>
+        </StackPanel>
+        <Grid Grid.Column="1">
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock Text="PC CON LA STAMPANTE" Style="{StaticResource GroupHeader}"/>
+          <Border Grid.Row="1" Style="{StaticResource GroupCard}">
+            <Grid Style="{StaticResource FormRow}" Margin="14,10">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBox x:Name="TxtShareHost" Style="{StaticResource HintField}" Height="34" FontSize="13" Tag="Nome del PC, ad esempio PC0001" TextChanged="OnShareHostChanged" KeyDown="OnShareHostKey"/>
+              <Button x:Name="BtnReadPrinters" Grid.Column="1" Style="{StaticResource SoftBtn}" Height="34" Margin="8,0,0,0" Content="Leggi stampanti" Click="OnReadPrinters"/>
+            </Grid>
+          </Border>
+          <TextBlock Grid.Row="2" Text="STAMPANTI DEL PC" Style="{StaticResource GroupHeader}" Margin="14,18,0,6"/>
+          <Border Grid.Row="3" Style="{StaticResource Card}" Padding="14,12">
+            <Grid>
+              <ListBox x:Name="LstShare" BorderThickness="0" Background="Transparent" ItemContainerStyle="{StaticResource ModelItem}"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="OnShareSelected" HorizontalContentAlignment="Stretch">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Style="{StaticResource TxtCaption}" TextTrimming="CharacterEllipsis"><Run Text="{Binding Driver, Mode=OneWay}"/> · <Run Text="{Binding Port, Mode=OneWay}"/></TextBlock>
+                      </StackPanel>
+                      <Border Grid.Column="1" Style="{StaticResource Chip}" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <TextBlock Text="{Binding State, Mode=OneWay}" Style="{StaticResource TxtCaption}"/>
+                      </Border>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <StackPanel x:Name="ShareEmpty" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock Text="&#xE749;" Style="{StaticResource Icon}" FontSize="30" Foreground="{DynamicResource LabelQuaternary}" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="TxtShareEmpty" Text="Nessun elenco" Style="{StaticResource TxtSub}" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                <TextBlock x:Name="TxtShareEmptyHint" Text="Scrivi il nome del PC e premi &quot;Leggi stampanti&quot;." Style="{StaticResource TxtMuted}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460" HorizontalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Border Grid.Row="4" Style="{StaticResource GroupCard}" Margin="0,12,0,0">
+            <Grid Style="{StaticResource FormRow}">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="140"/><ColumnDefinition Width="280"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <TextBlock Text="Nome condivisione" Style="{StaticResource RowLabel}"/>
+              <TextBox x:Name="TxtShareName" Grid.Column="1" Style="{StaticResource HintMono}" IsEnabled="False" TextChanged="OnShareNameChanged"/>
+              <TextBlock x:Name="TxtSharePath" Grid.Column="2" Style="{StaticResource RowHint}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+          </Border>
+        </Grid>
       </Grid>
 
       <!-- 2. computer -->
@@ -276,7 +340,7 @@
             </StackPanel>
           </Border>
           <TextBlock Text="Come la chiamiamo?" Style="{StaticResource StepTitle}" Margin="0,18,0,0"/>
-          <TextBlock Style="{StaticResource StepText}" Text="{}{DRIVERNAME} diventa il nome del driver; tutto il resto resta com'e', ad esempio {DRIVERNAME} (PR0042). Anche {IP} e {DATE}."/>
+          <TextBlock Style="{StaticResource StepText}" Text="{}{DRIVERNAME} diventa il nome del driver; tutto il resto resta com'e', ad esempio {DRIVERNAME} (PR0042). Anche {IP}, {PC} e {DATE}."/>
         </StackPanel>
         <StackPanel Grid.Column="1">
           <TextBlock Text="STAMPANTE" Style="{StaticResource GroupHeader}"/>
@@ -292,12 +356,19 @@
               <Rectangle Style="{StaticResource RowSep}"/>
               <Grid Style="{StaticResource FormRow}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="280"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <TextBlock Text="Indirizzo" Style="{StaticResource RowLabel}"/>
-                <TextBox x:Name="TxtAddress" Grid.Column="1" Style="{StaticResource HintField}" Tag="10.1.2.3  o  pr0042.example.local" TextChanged="OnInputs"/>
-                <TextBlock Grid.Column="2" Text="IP, hostname o FQDN" Style="{StaticResource RowHint}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <TextBlock Text="Suffisso" Style="{StaticResource RowLabel}"/>
+                <TextBox x:Name="TxtSuffix" Grid.Column="1" Style="{StaticResource HintMono}" Tag="(PR0042)" TextChanged="OnInputs"/>
+                <TextBlock Grid.Column="2" Text="facoltativo, aggiunto in fondo al nome" Style="{StaticResource RowHint}" VerticalAlignment="Center" Margin="12,0,0,0"/>
               </Grid>
               <Rectangle Style="{StaticResource RowSep}"/>
-              <Grid Style="{StaticResource FormRow}"><CheckBox x:Name="ChkDriverOnly" Style="{StaticResource Switch}" Content="Installa solo il driver (nessuna porta, nessuna coda)" VerticalAlignment="Center" Checked="OnInputs" Unchecked="OnInputs"/></Grid>
+              <Grid Style="{StaticResource FormRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="280"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <TextBlock Text="Indirizzo" Style="{StaticResource RowLabel}"/>
+                <TextBox x:Name="TxtAddress" Grid.Column="1" Style="{StaticResource HintField}" Tag="10.1.2.3  o  pr0042.example.local" TextChanged="OnInputs"/>
+                <TextBlock x:Name="TxtAddressHint" Grid.Column="2" Text="IP, hostname o FQDN" Style="{StaticResource RowHint}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+              </Grid>
+              <Rectangle x:Name="DriverOnlySep" Style="{StaticResource RowSep}"/>
+              <Grid x:Name="DriverOnlyRow" Style="{StaticResource FormRow}"><CheckBox x:Name="ChkDriverOnly" Style="{StaticResource Switch}" Content="Installa solo il driver (nessuna porta, nessuna coda)" VerticalAlignment="Center" Checked="OnInputs" Unchecked="OnInputs"/></Grid>
             </StackPanel>
           </Border>
 
@@ -329,13 +400,13 @@
         <StackPanel Style="{StaticResource Aside}">
           <Image Source="/Assets/art/remove.png" Style="{StaticResource AsideImage}"/>
           <TextBlock Text="Quale stampante togliamo?" Style="{StaticResource StepTitle}"/>
-          <TextBlock Style="{StaticResource StepText}" Text="Vengono tolte tutte le code collegate a una porta che punta all'indirizzo indicato, comunque si chiami la porta (IP_x, FQDN, URL IPP...). Il confronto e' esatto: 10.1.1.5 non tocca 10.1.1.50."/>
+          <TextBlock Style="{StaticResource StepText}" Text="Vengono tolte tutte le code collegate a una porta che punta all'indirizzo indicato, comunque si chiami la porta (IP_x, FQDN, URL IPP...). Il confronto e' esatto: 10.1.1.5 non tocca 10.1.1.50. Per una stampante condivisa scrivi \\PC\condivisione, oppure solo il PC per togliere tutte quelle che condivide."/>
         </StackPanel>
         <StackPanel Grid.Column="1">
           <TextBlock Text="INDIRIZZO" Style="{StaticResource GroupHeader}"/>
           <Border Style="{StaticResource GroupCard}">
             <Grid Style="{StaticResource FormRow}" Margin="14,10">
-              <TextBox x:Name="TxtRemove" Style="{StaticResource HintField}" Height="34" FontSize="13" Tag="IP, hostname o FQDN (piu' valori separati da virgola)" TextChanged="OnRemoveInputs"/>
+              <TextBox x:Name="TxtRemove" Style="{StaticResource HintField}" Height="34" FontSize="13" Tag="IP, hostname, FQDN o \\PC\condivisione (piu' valori separati da virgola)" TextChanged="OnRemoveInputs"/>
             </Grid>
           </Border>
           <TextBlock Text="OPZIONI" Style="{StaticResource GroupHeader}" Margin="14,18,0,6"/>

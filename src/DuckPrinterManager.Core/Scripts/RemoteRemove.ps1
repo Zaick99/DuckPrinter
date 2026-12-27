@@ -15,6 +15,7 @@ $ProgressPreference    = 'SilentlyContinue'
 function Get-DuckAddress([string]$Value) {
     if (-not $Value) { return '' }
     $x = $Value.Trim().ToLowerInvariant()
+    if (Test-DuckShare $x) { return $x }
     if ($x -match '^(?:https?|ipps?|lpr|socket)://\[?([^/\]:]+)') { return $matches[1] }
     return ($x -replace ':\d+$', '').TrimEnd('.')
 }
@@ -29,6 +30,11 @@ function Get-DuckPortHost([string]$Name) {
 }
 
 function Test-DuckPortMatch($Port, [string[]]$Targets) {
+    # stampante condivisa: vale il percorso intero, oppure il solo PC che la condivide
+    if (Test-DuckShare ([string]$Port.Name)) {
+        $x = ([string]$Port.Name).ToLowerInvariant()
+        return ($Targets -contains $x -or $Targets -contains ($x.Substring(2) -split '\\')[0])
+    }
     # l'indirizzo vero comanda: il nome puo' essere rimasto quello di una stampante precedente
     $addr = Get-DuckAddress ([string]$Port.PrinterHostAddress)
     if ($addr) { return ($Targets -contains $addr) }
@@ -67,7 +73,7 @@ try {
     $ports = @(Get-PrinterPort -ErrorAction SilentlyContinue)
     if ($cfg.RemoveAllNetwork) {
         # come lo script originale: solo porte di rete; PDF/XPS/OneNote/USB restano dove sono
-        $match = @($ports | Where-Object { $_.Description -like '*TCP/IP*' -or $_.PrinterHostAddress -or $_.Name -match '^(https?|ipps?)://' -or $_.Name -like 'WSD*' })
+        $match = @($ports | Where-Object { $_.Description -like '*TCP/IP*' -or $_.PrinterHostAddress -or $_.Name -match '^(https?|ipps?)://' -or $_.Name -like 'WSD*' -or (Test-DuckShare $_.Name) })
         L "Rimozione di tutte le stampanti di rete: $($match.Count) porte di rete"
     } else {
         if ($targets.Count -eq 0) { throw 'Nessun indirizzo stampante indicato' }

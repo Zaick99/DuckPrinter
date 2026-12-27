@@ -16,6 +16,9 @@ function Assert-DuckHost([string]$Expected, [string]$Actual) {
     }
 }
 
+# Stampante condivisa da un altro PC: \\PC\condivisione
+function Test-DuckShare([string]$Value) { return ($Value -match '^\\\\[^\\]+\\[^\\]+$') }
+
 # Cartelle di job rimaste da tentativi interrotti (PC spento a meta', app chiusa): via dopo un giorno.
 # C:\Windows\Temp e' scrivibile da tutti gli utenti: si toccano solo cartelle di proprieta' di
 # Administrators/SYSTEM, che non siano collegamenti, e con "rd", che non segue quelli all'interno.

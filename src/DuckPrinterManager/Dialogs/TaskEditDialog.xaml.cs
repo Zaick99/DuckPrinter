@@ -52,11 +52,10 @@ public partial class TaskEditDialog : Window
             _p.DriverOnly = ChkDriverOnly.IsChecked == true;
             if (!_p.DriverOnly)
             {
-                var a = DuckCore.ParseHosts(TxtAddress.Text);
-                if (a.Valid.Count != 1) { ShowError("Indirizzo stampante non valido"); return; }
-                var name = Naming.RenderPrinterName(TxtPrinter.Text, _p.DriverName, a.Valid[0]);
+                if (SharePath.ParseAddress(TxtAddress.Text) is not { } address) { ShowError("Indirizzo stampante non valido: IP, hostname o \\\\PC\\condivisione"); return; }
+                var name = Naming.RenderPrinterName(TxtPrinter.Text, _p.DriverName, address);
                 if (name.Length == 0) { ShowError("Nome stampante vuoto"); return; }
-                _p.PrinterAddress = a.Valid[0];
+                _p.PrinterAddress = address;
                 _p.PrinterName = name;
             }
             _p.DefaultMode = CmbDefault.SelectedValue as string ?? DefaultModes.Auto;
@@ -64,7 +63,7 @@ public partial class TaskEditDialog : Window
         }
         else
         {
-            var t = DuckCore.ParseHosts(TxtTargets.Text);
+            var t = SharePath.ParseList(TxtTargets.Text);
             _p.RemoveAllNetwork = ChkRemoveAll.IsChecked == true;
             if (!_p.RemoveAllNetwork && t.Valid.Count == 0) { ShowError("Indicare almeno un indirizzo da rimuovere"); return; }
             _p.RemoveTargets = t.Valid;

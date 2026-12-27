@@ -7,7 +7,7 @@ public static partial class Naming
 {
     public const string DriverToken = "{DRIVERNAME}";
 
-    [GeneratedRegex(@"\{(DRIVERNAME|IP|ADDRESS|DATE)\}", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\{(DRIVERNAME|IP|ADDRESS|PC|DATE)\}", RegexOptions.IgnoreCase)]
     private static partial Regex PrinterTokens();
 
     [GeneratedRegex(@"\{INCREMENTAL(?::(\d{1,2}))?\}", RegexOptions.IgnoreCase)]
@@ -22,15 +22,17 @@ public static partial class Naming
 
     /// <summary>
     /// {DRIVERNAME} -> nome driver; il resto del testo resta cosi' com'e' ("{DRIVERNAME} (PR0042)").
-    /// Supporta anche {IP}/{ADDRESS} (indirizzo stampante) e {DATE}.
+    /// Supporta anche {IP}/{ADDRESS}/{PC} (indirizzo della stampante, o PC che la condivide) e {DATE}.
     /// </summary>
     public static string RenderPrinterName(string? template, string driverName, string? printerAddress = null, DateTime? now = null)
     {
+        // stampante condivisa: nel nome va il PC che la condivide, non il percorso
+        if (SharePath.Parse(printerAddress) is { } sp) printerAddress = sp.Host;
         var t = string.IsNullOrWhiteSpace(template) ? DriverToken : template;
         var s = PrinterTokens().Replace(t, m => m.Groups[1].Value.ToUpperInvariant() switch
         {
             "DRIVERNAME" => driverName ?? "",
-            "IP" or "ADDRESS" => printerAddress ?? "",
+            "IP" or "ADDRESS" or "PC" => printerAddress ?? "",
             "DATE" => (now ?? DateTime.Now).ToString("yyyyMMdd"),
             _ => m.Value,
         });

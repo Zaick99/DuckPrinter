@@ -15,6 +15,7 @@ public static class AppHost
     public static Scheduler Scheduler { get; private set; } = null!;
     public static Reparti Reparti { get; } = new();
     public static HostDiagnostics Diagnostics { get; private set; } = null!;
+    public static PrinterShares Shares { get; private set; } = null!;
     private static HostAccounts _hostAccounts = null!;
 
     /// <summary>Il dominio ha rifiutato la password della sessione (utente): i task non la usano piu'.</summary>
@@ -77,6 +78,7 @@ public static class AppHost
         Ad.PasswordSuspect += async () => { try { await guard.ReportBadPasswordAsync(); } catch (Exception ex) { TryLog("WARN", "Verifica della password: " + ex.Message); } };
         _hostAccounts = new HostAccounts(AppPaths.HostAccounts);
         Diagnostics = new HostDiagnostics(Ps, () => Config, guard, _hostAccounts);
+        Shares = new PrinterShares(Ps, () => Config, guard, _hostAccounts);
         var exec = new TaskExecutor(Ps, () => Config, guard, _hostAccounts);
         Scheduler = new Scheduler(Core, exec, () => Config);
         Scheduler.Start(paused: !Config.SchedulerAutoStart || Config.LoadError is not null);

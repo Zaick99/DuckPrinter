@@ -30,12 +30,13 @@ public sealed class DriverItem
 
 /// <summary>
 /// Deploy come procedura guidata. Installazione: Operazione → Computer → Driver → Stampante → Riepilogo.
+/// Condivisa: come l'installazione, con prima il PC e la stampante da condividere (la condivisione si attiva subito).
 /// Rimozione: Operazione → Computer → Cosa togliere → Riepilogo. Si avanza solo se il passo e' valido;
 /// dall'indicatore in alto si torna a qualunque passo gia' visto.
 /// </summary>
 public partial class DeployPage : UserControl, IPage
 {
-    private enum Step { Action, Pcs, Driver, Printer, Remove, Summary }
+    private enum Step { Action, Share, Pcs, Driver, Printer, Remove, Summary }
 
     private List<DriverItem> _drivers = [];
     private DriverItem? _driver;
@@ -89,14 +90,19 @@ public partial class DeployPage : UserControl, IPage
     public void OnShown() { }
 
     private Window Owner => Window.GetWindow(this);
-    private bool Install => ChoiceInstall.IsChecked == true;
+    private bool Shared => ChoiceShare.IsChecked == true;
+    /// <summary>Installazione, da un indirizzo di rete o da una stampante condivisa.</summary>
+    private bool Install => ChoiceRemove.IsChecked != true;
+    private bool DriverOnly => !Shared && ChkDriverOnly.IsChecked == true;
 
     // ================================================================ passi
-    private List<(Step Step, string Label, FrameworkElement Panel)> Steps => Install
+    private List<(Step Step, string Label, FrameworkElement Panel)> Steps => Shared
+        ? [(Step.Action, "Operazione", PanelAction), (Step.Share, "Condivisione", PanelShare), (Step.Pcs, "Computer", PanelPcs), (Step.Driver, "Driver", PanelDriver), (Step.Printer, "Stampante", PanelPrinter), (Step.Summary, "Riepilogo", PanelSummary)]
+        : Install
         ? [(Step.Action, "Operazione", PanelAction), (Step.Pcs, "Computer", PanelPcs), (Step.Driver, "Driver", PanelDriver), (Step.Printer, "Stampante", PanelPrinter), (Step.Summary, "Riepilogo", PanelSummary)]
         : [(Step.Action, "Operazione", PanelAction), (Step.Pcs, "Computer", PanelPcs), (Step.Remove, "Cosa togliere", PanelRemove), (Step.Summary, "Riepilogo", PanelSummary)];
 
-    private FrameworkElement[] AllPanels => [PanelAction, PanelPcs, PanelDriver, PanelPrinter, PanelRemove, PanelSummary, PanelDone];
+    private FrameworkElement[] AllPanels => [PanelAction, PanelShare, PanelPcs, PanelDriver, PanelPrinter, PanelRemove, PanelSummary, PanelDone];
 
     private void Go(int index, bool forward, bool animate = true)
     {
@@ -108,7 +114,8 @@ public partial class DeployPage : UserControl, IPage
 
         if (target.Step == Step.Summary) BuildSummary();
         if (target.Step == Step.Pcs) UpdatePcsTexts();
-        if (target.Step == Step.Printer) UpdatePreview();
+        if (target.Step == Step.Printer) ShowAddressRow();
+        if (target.Step == Step.Share) UpdateShare();
         if (target.Step == Step.Remove) UpdateRemoveSummary();
         SwitchTo(target.Panel, forward, animate);
 
@@ -120,14 +127,16 @@ public partial class DeployPage : UserControl, IPage
         TxtNext.Text = last ? (Install ? "Programma installazione" : "Programma rimozione") : "Avanti";
         GlyphNext.Text = last ? "" : "";
         BtnNext.Style = (Style)FindResource(last && !Install ? "DangerBtn" : "PrimaryBtn");
+        UpdateShareButton();
 
         Dispatcher.BeginInvoke(() =>
         {
             switch (target.Step)
             {
+                case Step.Share: TxtShareHost.Focus(); break;
                 case Step.Pcs: TxtHostsDef.Focus(); break;
                 case Step.Driver: if (_drivers.Count > 0) TxtDriverSearch.Focus(); break;
-                case Step.Printer: (TxtAddress.Text.Length == 0 ? TxtAddress : TxtName).Focus(); break;
+                case Step.Printer: (Shared ? TxtSuffix : TxtAddress.Text.Length == 0 ? TxtAddress : TxtName).Focus(); break;
                 case Step.Remove: TxtRemove.Focus(); break;
             }
         }, System.Windows.Threading.DispatcherPriority.Input);
@@ -220,6 +229,7 @@ public partial class DeployPage : UserControl, IPage
     private void OnNext(object sender, RoutedEventArgs e)
     {
         var step = Steps[_index].Step;
+        if (step == Step.Share && _printer is { Shared: false }) { _ = ShareAndGo(); return; }
         if (!Validate(step, quiet: false)) return;
         if (step == Step.Summary) { _ = Program(); return; }
         Go(_index + 1, forward: true);
@@ -243,7 +253,17 @@ public partial class DeployPage : UserControl, IPage
         }
         switch (step)
         {
+            case Step.Share:
+                if (_printer is { Shared: true }) return true;
+                if (_printer is null) Fail(_remote is null ? TxtShareHost : LstShare, "Stampante da condividere", _remote is null ? "Scrivi il nome del PC e leggi le sue stampanti." : "Scegli una stampante dall'elenco.");
+                else Fail(BtnNext, "Stampante non ancora condivisa", "Premi \"Condividi e continua\".");
+                return false;
             case Step.Pcs:
+                if (Shared && AllHosts.FirstOrDefault(h => SharePath.SameHost(h, _shareHost) || SharePath.SameHost(h, _remote?.Computer ?? "")) is { } self)
+                {
+                    Fail(TxtHostsDef, "PC da togliere dall'elenco", $"{self} e' il PC che condivide la stampante: ce l'ha gia'.");
+                    return false;
+                }
                 if (AllHosts.Count > 0) return true;
                 Fail(TxtHostsDef, "Nessun PC", "Scrivi o incolla almeno un nome PC.");
                 return false;
@@ -252,25 +272,160 @@ public partial class DeployPage : UserControl, IPage
                 Fail(_drivers.Count == 0 ? DropZone : LstDrivers, "Driver mancante", _drivers.Count == 0 ? "Trascina un file .inf o scegli la cartella del driver." : "Scegli il modello dall'elenco.");
                 return false;
             case Step.Printer:
-                if (ChkDriverOnly.IsChecked == true) return true;
+                if (DriverOnly) return true;
                 if (ValidAddress is null) { Fail(TxtAddress, "Indirizzo stampante", "Indica un solo IP, hostname o FQDN valido."); return false; }
                 if (RenderedName.Length == 0) { Fail(TxtName, "Nome stampante", "Il nome della stampante risulta vuoto."); return false; }
                 return true;
             case Step.Remove:
                 if (ChkRemoveAll.IsChecked == true) return true;
-                var t = DuckCore.ParseHosts(TxtRemove.Text);
+                var t = SharePath.ParseList(TxtRemove.Text);
                 if (t.Valid.Count > 0 && t.Invalid.Count == 0) return true;
-                Fail(TxtRemove, "Indirizzo da togliere", t.Invalid.Count > 0 ? "Non validi: " + string.Join(", ", t.Invalid) : "Indica IP, hostname o FQDN, oppure attiva \"Togli TUTTE le stampanti di rete\".");
+                Fail(TxtRemove, "Indirizzo da togliere", t.Invalid.Count > 0 ? "Non validi: " + string.Join(", ", t.Invalid) : "Indica IP, hostname, FQDN o \\\\PC\\condivisione, oppure attiva \"Togli TUTTE le stampanti di rete\".");
                 return false;
             case Step.Summary:
                 if (!Install || _pre != "other") return true;
-                var o = DuckCore.ParseHosts(TxtPreOther.Text);
+                var o = SharePath.ParseList(TxtPreOther.Text);
                 if (o.Valid.Count > 0 && o.Invalid.Count == 0) return true;
                 Fail(TxtPreOther, "Stampante da sostituire", "Indica IP, hostname o FQDN della stampante da togliere prima, oppure scegli un'altra opzione.");
                 return false;
             default:
                 return true;
         }
+    }
+
+    // ================================================================ stampante condivisa
+    /// <summary>Riga dell'elenco: "State" e' cio' che si legge a destra.</summary>
+    private sealed class ShareItem(RemotePrinter p)
+    {
+        public string Name => p.Name;
+        public string Driver => p.Driver;
+        public string Port => p.Port;
+        public bool Shared => p.Shared && p.ShareName.Length > 0;
+        public string ShareName => p.ShareName;
+        public string State => Shared ? $"Condivisa: {p.ShareName}" : "Non condivisa";
+        public void MarkShared(string name) { p.Shared = true; p.ShareName = name; }
+    }
+
+    private RemotePrinters? _remote;
+    private ShareItem? _printer;
+    private string _shareHost = "";
+    private CancellationTokenSource? _shareCts;
+
+    private string? SharedPath => _printer is { Shared: true } p ? SharePath.Build(SharePath.HostFor(_shareHost, _remote!.Computer), p.ShareName) : null;
+
+    private void ShareMessage(string title, string hint)
+    {
+        TxtShareEmpty.Text = title;
+        TxtShareEmptyHint.Text = hint;
+        ShareEmpty.Visibility = Visibility.Visible;
+    }
+
+    private void OnShareHostChanged(object sender, TextChangedEventArgs e)
+    {
+        // un altro PC: l'elenco letto non vale piu'
+        _shareCts?.Cancel();
+        _remote = null;
+        _printer = null;
+        LstShare.ItemsSource = null;
+        ShareMessage("Nessun elenco", "Scrivi il nome del PC e premi \"Leggi stampanti\".");
+        UpdateShare();
+    }
+
+    private void OnShareHostKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        OnReadPrinters(sender, e);
+    }
+
+    private async void OnReadPrinters(object sender, RoutedEventArgs e)
+    {
+        var h = DuckCore.ParseHosts(TxtShareHost.Text);
+        if (h.Valid.Count != 1 || h.Invalid.Count > 0) { Fx.Shake(TxtShareHost); Toast.Warning("PC non valido", "Indica un solo PC: nome, FQDN o IP."); return; }
+        _shareCts?.Cancel();
+        var cts = _shareCts = new CancellationTokenSource();
+        _shareHost = h.Valid[0];
+        _remote = null;
+        _printer = null;
+        LstShare.ItemsSource = null;
+        UpdateShare();
+        BtnReadPrinters.IsEnabled = false;
+        ShareMessage("Lettura in corso...", $"Mi collego a {_shareHost}.");
+        try
+        {
+            var host = _shareHost;
+            var r = await AppHost.Shares.ListAsync(host, (l, m) => AppHost.TryLog(l, $"Stampanti di {host}: {m}"), cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _remote = r;
+            LstShare.ItemsSource = r.Printers.Select(p => new ShareItem(p)).ToList();
+            if (r.Printers.Count == 0) ShareMessage("Nessuna stampante da condividere", $"Su {r.Computer} ci sono solo stampanti virtuali o collegate ad altri PC.");
+            else
+            {
+                ShareEmpty.Visibility = Visibility.Collapsed;
+                if (r.Printers.Count == 1) LstShare.SelectedIndex = 0;
+                Fx.Cascade(LstShare);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (cts.IsCancellationRequested) return;
+            AppHost.TryLog("WARN", $"Stampanti di {_shareHost} non lette: {ex.Message}");
+            ShareMessage("Elenco non letto", ex.Message);
+        }
+        finally { if (_shareCts == cts) BtnReadPrinters.IsEnabled = true; }
+    }
+
+    private void OnShareSelected(object sender, SelectionChangedEventArgs e)
+    {
+        _printer = LstShare.SelectedItem as ShareItem;
+        TxtShareName.Text = _printer is null ? "" : _printer.Shared ? _printer.ShareName : SharePath.Suggest(_printer.Name, _printer.Driver, _remote?.UsedNames ?? []);
+        UpdateShare();
+    }
+
+    private void OnShareNameChanged(object sender, TextChangedEventArgs e) => UpdateShare();
+
+    private void UpdateShare()
+    {
+        if (TxtSharePath is null) return;
+        TxtShareName.IsEnabled = _printer is { Shared: false };
+        TxtSharePath.Text = _printer is null ? "" : SharePath.Build(SharePath.HostFor(_shareHost, _remote?.Computer ?? ""), TxtShareName.Text.Trim());
+        if (_printer is null && TxtShareName.Text.Length > 0) TxtShareName.Clear();
+        UpdateShareButton();
+    }
+
+    private void UpdateShareButton()
+    {
+        if (!_done && Steps[_index].Step == Step.Share) TxtNext.Text = _printer is { Shared: false } ? "Condividi e continua" : "Avanti";
+    }
+
+    /// <summary>Attiva la condivisione della stampante scelta e passa al passo successivo.</summary>
+    private async Task ShareAndGo()
+    {
+        var p = _printer!;
+        var computer = _remote!.Computer;
+        var host = _shareHost;
+        var name = TxtShareName.Text.Trim();
+        if (!SharePath.IsValidShareName(name)) { Fx.Shake(TxtShareName); Toast.Warning("Nome condivisione", "Da 1 a 80 caratteri, senza \\ / : * ? \" < > | , ; e senza $ finale."); return; }
+        IsEnabled = false;
+        TxtNext.Text = "Condivisione...";
+        try
+        {
+            var r = await AppHost.Shares.ShareAsync(host, computer, p.Name, name, (l, m) => AppHost.TryLog(l, $"Condivisione su {host}: {m}"));
+            p.MarkShared(r.ShareName);
+            LstShare.Items.Refresh();
+            TxtShareName.Text = r.ShareName;
+            AppHost.TryLog("INFO", $"{p.Name} su {computer}: {(r.Already ? "gia' condivisa" : "condivisa ora")} come {SharedPath}");
+            if (r.Reachable) Toast.Success(r.Already ? "Era gia' condivisa" : "Stampante condivisa", SharedPath!);
+            else Toast.Warning("Condivisa, ma non raggiungibile", $"La porta 445 di {host} e' chiusa: finche' il firewall non consente \"Condivisione file e stampanti\" gli altri PC non possono stampare.");
+            Go(_index + 1, forward: true);
+        }
+        catch (Exception ex)
+        {
+            AppHost.TryLog("ERR", $"Condivisione di {p.Name} su {host}: {ex.Message}");
+            DuckDialog.Error(Owner, "Condivisione non attivata", ex.Message);
+        }
+        finally { IsEnabled = true; UpdateShareButton(); }
     }
 
     // ================================================================ computer
@@ -281,7 +436,7 @@ public partial class DeployPage : UserControl, IPage
     private void UpdatePcsTexts()
     {
         TxtPcsExplain.Text = Install
-            ? "Due elenchi: a sinistra i PC dove la stampante diventa la predefinita, a destra quelli con installazione normale. Incollando un elenco, i nomi con l'asterisco finiscono a sinistra."
+            ? (Shared ? $"I PC che stamperanno su {SharedPath}. " : "") + "Due elenchi: a sinistra i PC dove la stampante diventa la predefinita, a destra quelli con installazione normale. Incollando un elenco, i nomi con l'asterisco finiscono a sinistra."
             : "La rimozione vale per tutti i PC dei due elenchi. Puoi incollare lo stesso elenco usato per l'installazione.";
         TxtDefHeader.Text = Install ? "Con stampante predefinita" : "PC da cui rimuovere";
         // rimozione: un solo elenco a tutta larghezza; la predefinita non conta
@@ -514,12 +669,30 @@ public partial class DeployPage : UserControl, IPage
     // ================================================================ stampante
     private void OnInputs(object sender, RoutedEventArgs e) => UpdatePreview();
 
-    private string RenderedName => Naming.RenderPrinterName(TxtName.Text, _driver?.DriverName ?? "", TxtAddress.Text.Trim());
+    /// <summary>Nome (o modello) piu' suffisso: "{DRIVERNAME}" + "(PR0042)".</summary>
+    private string NameTemplate => $"{(string.IsNullOrWhiteSpace(TxtName.Text) ? Naming.DriverToken : TxtName.Text.Trim())} {TxtSuffix.Text.Trim()}".Trim();
+
+    private string RenderedName => Naming.RenderPrinterName(NameTemplate, _driver?.DriverName ?? "", AddressText);
+
+    private string AddressText => Shared ? SharedPath ?? "" : TxtAddress.Text.Trim();
+
+    /// <summary>Stampante condivisa: l'indirizzo e' il percorso scelto al passo Condivisione, si mostra e basta.</summary>
+    private void ShowAddressRow()
+    {
+        TxtAddress.Visibility = Shared ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumn(TxtAddressHint, Shared ? 1 : 2);
+        Grid.SetColumnSpan(TxtAddressHint, Shared ? 2 : 1);
+        TxtAddressHint.Margin = new Thickness(Shared ? 2 : 12, 0, 0, 0);
+        TxtAddressHint.Text = Shared ? $"{SharedPath}  ·  {_printer?.Name}" : "IP, hostname o FQDN";
+        DriverOnlyRow.Visibility = DriverOnlySep.Visibility = Shared ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePreview();
+    }
 
     private string? ValidAddress
     {
         get
         {
+            if (Shared) return SharedPath;
             var a = DuckCore.ParseHosts(TxtAddress.Text);
             return a.Valid.Count == 1 && a.Invalid.Count == 0 ? a.Valid[0] : null;
         }
@@ -528,13 +701,13 @@ public partial class DeployPage : UserControl, IPage
     private void UpdatePreview()
     {
         if (TxtPreviewName is null) return;
-        var only = ChkDriverOnly.IsChecked == true;
+        var only = DriverOnly;
         TxtPreviewName.Text = _driver is null ? "Nessun driver scelto" : only ? _driver.DriverName : RenderedName;
-        TxtPreviewAddr.Text = only ? "solo driver" : (TxtAddress.Text.Trim().Length > 0 ? TxtAddress.Text.Trim() : "indirizzo da indicare");
+        TxtPreviewAddr.Text = only ? "solo driver" : (AddressText.Length > 0 ? AddressText : "indirizzo da indicare");
         TxtPreviewDriver.Text = _driver is null ? "" : $"{_driver.Manufacturer} · {_driver.InfFile} · {_driver.Architecture}";
         TxtNamePreview.Text = _driver is null ? "{DRIVERNAME} diventa il nome del driver scelto" : "→ " + RenderedName;
         TxtNamePreview.SetResourceReference(TextBlock.ForegroundProperty, _driver is null ? "LabelTertiary" : "Accent");
-        TxtName.IsEnabled = TxtAddress.IsEnabled = !only;
+        TxtName.IsEnabled = TxtSuffix.IsEnabled = TxtAddress.IsEnabled = !only;
     }
 
     private void SelectDefaultMode(string mode)
@@ -564,7 +737,7 @@ public partial class DeployPage : UserControl, IPage
         var all = ChkRemoveAll.IsChecked == true;
         TxtRemove.IsEnabled = !all;
         TxtRemoveWhat.Text = all
-            ? "Verranno tolte tutte le code di rete (TCP/IP, WSD, IPP) e le loro porte. Stampanti locali e virtuali non vengono toccate."
+            ? "Verranno tolte tutte le code di rete (TCP/IP, WSD, IPP, condivise da altri PC) e le loro porte. Stampanti locali e virtuali non vengono toccate."
             : "Le porte che puntano all'indirizzo vengono confrontate anche per FQDN e IP risolti via DNS.";
     }
 
@@ -573,7 +746,7 @@ public partial class DeployPage : UserControl, IPage
     {
         SummaryRows.Children.Clear();
         var install = Install;
-        ImgSummary.Source = new BitmapImage(new Uri($"pack://application:,,,/Assets/art/{(install ? "install" : "remove")}.png"));
+        ImgSummary.Source = new BitmapImage(new Uri($"pack://application:,,,/Assets/art/{(Shared ? "share" : install ? "install" : "remove")}.png"));
         var nDef = DefHosts.Count;
         var nNo = NoDefHosts.Count;
         TxtSummaryTitle.Text = install ? "Pronto per l'installazione" : "Pronto per la rimozione";
@@ -583,22 +756,22 @@ public partial class DeployPage : UserControl, IPage
         static string? Full(List<string> hosts) => hosts.Count <= 8 ? null : string.Join("\n", hosts.Take(400)) + (hosts.Count > 400 ? $"\n… e altri {hosts.Count - 400}" : "");
         UpdateAccountNote();
         PreRemoveSection.Visibility = install ? Visibility.Visible : Visibility.Collapsed;
-        PreSame.IsEnabled = ChkDriverOnly.IsChecked != true;
+        PreSame.IsEnabled = !DriverOnly;
         if (!PreSame.IsEnabled && _pre == "same") SelectPre("none");
         UpdatePreHint();
         int Idx(Step s) => Steps.FindIndex(x => x.Step == s);
 
-        AddSummary("Operazione", install ? "Installazione stampante" : (ChkRemoveAll.IsChecked == true ? "Rimozione di tutte le stampanti di rete" : "Rimozione stampante"), 0);
+        AddSummary("Operazione", Shared ? "Installazione di una stampante condivisa" : install ? "Installazione stampante" : (ChkRemoveAll.IsChecked == true ? "Rimozione di tutte le stampanti di rete" : "Rimozione stampante"), 0);
         if (install)
         {
             AddSummary($"PC con predefinita ({nDef})", Preview(DefHosts), Idx(Step.Pcs), mono: true, tooltip: Full(DefHosts));
             AddSummary($"PC senza predefinita ({nNo})", Preview(NoDefHosts), Idx(Step.Pcs), mono: true, tooltip: Full(NoDefHosts));
             AddSummary("Driver", _driver is null ? "-" : $"{_driver.DriverName}\n{_driver.InfFile} · {_driver.Architecture}", Idx(Step.Driver));
-            if (ChkDriverOnly.IsChecked == true) AddSummary("Stampante", "Solo driver: nessuna porta e nessuna coda", Idx(Step.Printer));
+            if (DriverOnly) AddSummary("Stampante", "Solo driver: nessuna porta e nessuna coda", Idx(Step.Printer));
             else
             {
                 AddSummary("Nome", RenderedName, Idx(Step.Printer));
-                AddSummary("Indirizzo", ValidAddress ?? "-", Idx(Step.Printer), mono: true);
+                AddSummary(Shared ? "Condivisa da" : "Indirizzo", ValidAddress ?? "-", Idx(Shared ? Step.Share : Step.Printer), mono: true);
                 AddSummary("Predefinita via", nDef == 0 ? "non usata (nessun PC con predefinita)" : DefaultModes.All.First(m => m.Key == _defaultMode).Label, Idx(Step.Printer));
             }
             AddSummary("set_prt", ChkSetPrt.IsChecked == true ? "rilanciato al termine" : "non rilanciato", Idx(Step.Printer));
@@ -606,7 +779,7 @@ public partial class DeployPage : UserControl, IPage
         else
         {
             AddSummary($"PC ({nDef + nNo})", Preview(AllHosts), Idx(Step.Pcs), mono: true, tooltip: Full(AllHosts));
-            if (ChkRemoveAll.IsChecked != true) AddSummary("Indirizzi", string.Join(", ", DuckCore.ParseHosts(TxtRemove.Text).Valid), Idx(Step.Remove), mono: true);
+            if (ChkRemoveAll.IsChecked != true) AddSummary("Indirizzi", string.Join(", ", SharePath.ParseList(TxtRemove.Text).Valid), Idx(Step.Remove), mono: true);
             AddSummary("Opzioni", string.Join(" · ", new[] { ChkRemovePorts.IsChecked == true ? "togli le porte" : "lascia le porte", ChkRemoveSetPrt.IsChecked == true ? "rilancia set_prt" : "set_prt invariato" }), Idx(Step.Remove));
         }
     }
@@ -712,7 +885,7 @@ public partial class DeployPage : UserControl, IPage
         List<string> targets = _pre switch
         {
             "same" => ValidAddress is { } a ? [a] : [],
-            "other" => DuckCore.ParseHosts(TxtPreOther.Text).Valid,
+            "other" => SharePath.ParseList(TxtPreOther.Text).Valid,
             _ => [],
         };
         if (_pre != "all" && targets.Count == 0) return [];
@@ -745,7 +918,7 @@ public partial class DeployPage : UserControl, IPage
             // tutto cio' che l'operatore ha scelto si legge ADESSO: durante la copia dei driver la pagina
             // resta visibile, e un elenco svuotato o cambiato finirebbe nei task
             var d = _driver!;
-            var driverOnly = ChkDriverOnly.IsChecked == true;
+            var driverOnly = DriverOnly;
             var payload = new TaskPayload
             {
                 DriverName = d.DriverName,
@@ -787,7 +960,7 @@ public partial class DeployPage : UserControl, IPage
                 return;
             tasks = DuckTasks.Remove(AllHosts, new TaskPayload
             {
-                RemoveTargets = all ? [] : DuckCore.ParseHosts(TxtRemove.Text).Valid,
+                RemoveTargets = all ? [] : SharePath.ParseList(TxtRemove.Text).Valid,
                 RemoveAllNetwork = all,
                 RemovePorts = ChkRemovePorts.IsChecked == true,
                 RestartSetPrt = ChkRemoveSetPrt.IsChecked == true,
@@ -833,6 +1006,8 @@ public partial class DeployPage : UserControl, IPage
         TxtHostsNoDef.Clear();
         TxtAddress.Clear();
         TxtRemove.Clear();
+        TxtSuffix.Clear();
+        TxtShareHost.Clear();
         TxtName.Text = AppHost.Config.PrinterNameTemplate;
         ChkDriverOnly.IsChecked = false;
         SelectDefaultMode(AppHost.Config.DefaultMode == DefaultModes.None ? DefaultModes.Auto : AppHost.Config.DefaultMode);

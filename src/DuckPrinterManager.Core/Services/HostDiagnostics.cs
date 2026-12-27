@@ -83,7 +83,7 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
 
         var ping = await PingAsync(host, cfg.PingTimeoutMs);
         int[] ports = [445, 5985, 135];
-        var open = await Task.WhenAll(ports.Select(p => PortAsync(host, p, ct)));
+        var open = await Task.WhenAll(ports.Select(p => Network.PortOpenAsync(host, p, 3000, ct)));
         Add(ping ? CheckState.Ok : open.Any(o => o) ? CheckState.Warning : CheckState.Failed, "Ping", ping ? "Risponde" : "Nessuna risposta");
         Add(open[0] ? CheckState.Ok : CheckState.Warning, "Condivisione file (445)", open[0] ? "Aperta" : "Chiusa");
         Add(open[1] ? CheckState.Ok : CheckState.Warning, "WinRM (5985)", open[1] ? "Aperta" : "Chiusa");
@@ -172,19 +172,5 @@ public sealed class HostDiagnostics(PowerShellRunner ps, Func<AppConfig> config,
     {
         try { using var p = new Ping(); return (await p.SendPingAsync(host, timeoutMs)).Status == IPStatus.Success; }
         catch { return false; }
-    }
-
-    private static async Task<bool> PortAsync(string host, int port, CancellationToken ct)
-    {
-        try
-        {
-            using var c = new TcpClient();
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(3000);
-            await c.ConnectAsync(host, port, cts.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-        catch (SocketException) { return false; }
     }
 }

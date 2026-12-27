@@ -35,7 +35,7 @@ that are switched off are retried until they come back. One executable, nothing 
 
 ## In one picture
 
-**A deploy is a wizard, not a form.** **Operazione** (install or remove), **Computer**
+**A deploy is a wizard, not a form.** **Operazione** (install, share or remove), **Computer**
 (the list of PCs), **Driver** (read from the `.inf` the way Windows reads it),
 **Stampante** (name and default printer), **Riepilogo** (summary), **Fatto** (done).
 Six steps, one decision each, and the summary asks the last question that matters:
@@ -106,14 +106,21 @@ the executable is imported on first start.
 - **Drivers read with SetupAPI**: encodings, continued lines, localised `[Strings]`,
   architecture decorations — as Windows interprets them. A single `.inf` or a whole
   driver folder; drag and drop works.
+- **Shared printers** — **Stampante condivisa**: name the PC a printer is attached to, pick
+  it from the list, and sharing is turned on if it was off, under a simple name (the brand:
+  `HP`, `Canon`). The other PCs get a queue on `\\PC0001\HP` with the driver you choose,
+  for every user. The PC that shares it must be on, with file and printer sharing (445)
+  allowed by its firewall.
 - **Printer name from a template**: `{DRIVERNAME}` becomes the driver's name, the rest
-  stays as written — `{DRIVERNAME} (PR0042)`. `{IP}` and `{DATE}` too.
+  stays as written. `{IP}`, `{PC}` and `{DATE}` too. **Suffisso** adds text after the name,
+  such as `(PR0042)`.
 - **Default printer** four ways: **Automatica** (set_prt if present, otherwise Windows),
   **set_prt**, **Windows**, **Entrambe** (both). set_prt is updated in every version
   installed on the PC; Windows' default is set inside the session of the user logged in.
 - **Removal by port**: every queue whose port points at the given IP, host name or
   FQDN goes, whatever the port is called (`IP_x`, FQDN, IPP URL). The match is exact:
-  `10.1.1.5` does not touch `10.1.1.50`. Or every network printer, with local and
+  `10.1.1.5` does not touch `10.1.1.50`. A shared printer goes by its path,
+  `\\PC0001\HP`, or by the PC that shares it. Or every network printer, with local and
   virtual ones left alone.
 - **Remove before install**: in the summary, **Prima di installare** offers the printer
   on the same port, another address, or every network printer.
@@ -207,6 +214,8 @@ Every step has a second way when the first one fails:
 | Driver files | one zip over SMB (`\\pc\C$`) | the same zip with `Copy-Item -ToSession` |
 | Driver install | `pnputil` + driver store | `Add-PrinterDriver`, `printui /ia`, `pnputil /subdirs`, DISM |
 | Port | `Add-PrinterPort` | WMI |
+| Port to a shared printer | `Add-PrinterPort` | the local ports in the registry, then a spooler restart |
+| Sharing a printer | WMI `Win32_Printer` over WinRM | the same over DCOM, `Set-Printer` |
 | Queue | `Add-Printer` | `printui /if`, WMI `Win32_Printer` |
 
 **Drivers travel as one file.** The app packs the driver folder into a zip, sends that

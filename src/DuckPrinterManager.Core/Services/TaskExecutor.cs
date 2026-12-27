@@ -96,7 +96,7 @@ public sealed class TaskExecutor(PowerShellRunner ps, Func<AppConfig> config, Cr
                 {
                     Targets = targets.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                     // solo i nomi scritti dall'operatore si risolvono anche dal PC: non quelli ricavati da un IP
-                    ResolveNames = p.RemoveTargets.Where(t => !System.Net.IPAddress.TryParse(t.Trim(), out _)).ToList(),
+                    ResolveNames = p.RemoveTargets.Where(t => !SharePath.IsShare(t) && !System.Net.IPAddress.TryParse(t.Trim(), out _)).ToList(),
                     p.RemoveAllNetwork,
                     p.RemovePorts,
                     p.RestartSetPrt,

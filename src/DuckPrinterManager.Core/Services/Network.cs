@@ -20,20 +20,23 @@ public static class Network
 
         if (!tcpFallback) return false;
         foreach (var port in new[] { 445, 5985, 135 })
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                using var client = new TcpClient();
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(Math.Min(timeoutMs, 2000));
-                await client.ConnectAsync(host, port, cts.Token);
-                return true;
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-            catch (SocketException) { }
-        }
+            if (await PortOpenAsync(host, port, Math.Min(timeoutMs, 2000), ct)) return true;
         return false;
+    }
+
+    public static async Task<bool> PortOpenAsync(string host, int port, int timeoutMs, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var client = new TcpClient();
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeoutMs);
+            await client.ConnectAsync(host, port, cts.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+        catch (SocketException) { return false; }
     }
 
     /// <summary>
@@ -45,6 +48,9 @@ public static class Network
     public static async Task<List<string>> ExpandIdentityAsync(string target, int timeoutMs = 3000, Func<string, Task<IPHostEntry>>? resolve = null)
     {
         resolve ??= Dns.GetHostEntryAsync;
+        // \\PC\condivisione: stessa condivisione, con tutte le forme del nome del PC
+        if (SharePath.Parse(target) is { } share)
+            return (await ExpandIdentityAsync(share.Host, timeoutMs, resolve)).Select(h => SharePath.Build(h, share.Share)).ToList();
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var t = target.Trim().TrimStart('\\').TrimEnd('.');
         if (t.Length == 0) return [];
